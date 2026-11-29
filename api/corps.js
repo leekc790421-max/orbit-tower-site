@@ -540,7 +540,33 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
       if (env.supabase) { try { await fetch(process.env.SUPABASE_URL + '/rest/v1/leads', { method: 'POST', headers: { apikey: process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY, authorization: 'Bearer ' + (process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY), 'content-type': 'application/json', prefer: 'return=minimal' }, body: JSON.stringify({ kind: 'omo', ...lead, message: b.note || '', funnel_score: s, funnel_tier: segOf(s), at: row.at }) }); } catch {} }
       return res.status(200).json({ ok: true, bot: 'omo-v1', accepted: true, lead_id: row.id, score: s, ...playbook(s, lead.source) });
     }
-    return res.status(400).json({ error: 'unknown bot', hint: 'omni|funnel|seq|broadcast|ads|radar|omo|status', bots: ['omni', 'funnel', 'seq', 'broadcast', 'ads', 'radar', 'omo', 'status'] });
+    if (bot === 'beat') { /* 兵團總指揮心跳：外部時鐘每小時敲一次，一次调用喚醒全生態機器人（BEAT_SECRET／OPS_SECRET／CRON_SECRET 擇一驗證，不跨站攜帶任何站點密鑰） */
+      const t0 = Date.now();
+      const sec = process.env.BEAT_SECRET || process.env.OPS_SECRET || process.env.CRON_SECRET || '';
+      const given = (u.searchParams.get('secret') || u.searchParams.get('k') || String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '')).trim();
+      if (!sec || given !== sec) return res.status(401).json({ ok: false, error: 'bad beat key', hint: '?secret= 或 Authorization: Bearer' });
+      const WAKE = [
+        ['xingdeng-main', 'https://xingdeng.tw/api/evbeat', 'GET', null],
+        ['vip-cosmosphere', 'https://vip.xingdeng.tw/api/track', 'POST', { type: 'heartbeat', path: '/ops/beat', site: 'ops-beat' }],
+        ['vip-ceo-daemon', 'https://vip.xingdeng.tw/api/cron/ceo-daemon?ping=1', 'GET', null],
+        ['orbit-tower-3d', 'https://orbit.xingdeng.tw/', 'GET', null],
+        ['decoration-muogong', 'https://decoration.xingdeng.tw/', 'GET', null],
+        ['snt-central-ops', 'https://snt-central-ops.xingdeng.tw/api/snt-brain', 'GET', null],
+      ];
+      const wakeOne = ([name, url, method, body]) => fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) })
+        .then(r => ({ name, status: r.status, ok: r.ok })).catch(e => ({ name, ok: false, error: String(e.message || e).slice(0, 60) }));
+      const [pa, nb, wake] = await Promise.all([selfPulse(), nurtureTick(), Promise.all(WAKE.map(wakeOne))]);
+      const sqlb = neon(); let audited = false;
+      if (sqlb) { try {
+        await sqlb`create table if not exists snt_pulse (id bigint generated always as identity primary key, ts timestamptz not null default now(), product text not null, type text not null, path text, msg text, ms numeric, release text)`;
+        await sqlb`insert into snt_pulse (product, type, path, msg, ms, release) values ('orbit-tower-site', 'beat', '/api/corps?bot=beat', ${'beat wake=' + wake.filter(w => w.ok).length + '/' + wake.length + ' seo=' + String(pa).slice(0, 40)}, ${Date.now() - t0}, 'beat-v1')`;
+        audited = true;
+      } catch (e) {} }
+      return res.status(200).json({ ok: true, bot: 'beat-v1', at: new Date().toISOString(), ms: Date.now() - t0, seo: pa,
+        nurture: nb.db ? { mode: nb.mode, assigned: nb.assigned, sent: (nb.sent || []).length, waiting: nb.waiting, outbox_sent: nb.outbox_sent || 0 } : { sandbox: true },
+        wake, audited });
+    }
+    return res.status(400).json({ error: 'unknown bot', hint: 'omni|funnel|seq|broadcast|ads|radar|omo|beat|status', bots: ['omni', 'funnel', 'seq', 'broadcast', 'ads', 'radar', 'omo', 'beat', 'status'] });
   } catch (e) { return res.status(200).json({ ok: false, bot, degraded: true, error: String(e.message || e).slice(0, 140) }); }
 };
 module.exports.corps = { funnelScore, playbook, SEQUENCES, env: () => ({}) };

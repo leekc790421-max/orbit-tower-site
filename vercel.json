@@ -344,6 +344,9 @@
     },
     "api/health.js": {
       "maxDuration": 30
+    },
+    "api/corps.js": {
+      "maxDuration": 30
     }
   },
   "name": "orbit-tower-site",
