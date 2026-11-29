@@ -552,6 +552,7 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
         ['orbit-tower-3d', 'https://orbit.xingdeng.tw/', 'GET', null],
         ['decoration-muogong', 'https://decoration.xingdeng.tw/', 'GET', null],
         ['snt-central-ops', 'https://snt-central-ops.xingdeng.tw/api/snt-brain', 'GET', null],
+        ['snt-portal-2730', 'https://computing.xingdeng.tw/', 'GET', null],
       ];
       const wakeOne = ([name, url, method, body]) => fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) })
         .then(r => ({ name, status: r.status, ok: r.ok })).catch(e => ({ name, ok: false, error: String(e.message || e).slice(0, 60) }));
