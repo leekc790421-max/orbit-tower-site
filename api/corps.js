@@ -504,6 +504,26 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
       const r = await fetch('https://api.line.me/v2/bot/message/broadcast', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.LINE_CHANNEL_TOKEN }, body: JSON.stringify({ messages: [{ type: 'text', text }] }) });
       return res.status(r.ok ? 200 : 502).json({ ok: r.ok, bot: 'broadcast-v1', sent: r.ok, line_status: r.status });
     }
+    if (bot === 'alert') { /* 營運告警代發：中控站偵測到異常時，經此通道寄 Email／推 LINE 給站長（BEAT_SECRET／OPS_SECRET／CRON_SECRET 擇一驗證；只發給站長自身，絕不觸及客戶） */
+      if (req.method !== 'POST') return res.status(200).json({ ok: true, bot: 'alert-v1', email: env.email ? 'live' : 'awaiting-email-key', line_push: process.env.LINE_OPS_USER_ID ? 'live' : 'awaiting-ops-user-id' });
+      const bsec = process.env.BEAT_SECRET || process.env.OPS_SECRET || process.env.CRON_SECRET || '';
+      const bgiven = (u.searchParams.get('secret') || String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '')).trim();
+      if (!bsec || bgiven !== bsec) return res.status(401).json({ error: 'bad alert key' });
+      const b = await readBody(req);
+      const subject = String(b.subject || '[SNT] 營運告警').slice(0, 120);
+      const lines = Array.isArray(b.lines) ? b.lines.map(x => String(x).slice(0, 300)).slice(0, 12) : [String(b.text || '').slice(0, 300)];
+      const body = lines.join('\n');
+      const jobs = [];
+      if (env.email) jobs.push(fetch('https://api.resend.com/emails', { method: 'POST', signal: AbortSignal.timeout(6000),
+        headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + process.env.RESEND_API_KEY },
+        body: JSON.stringify({ from: 'SNT Ops Alert <onboarding@resend.dev>', to: [process.env.ALERT_EMAIL_TO || 'service@xingdeng.tw'], subject, text: `${subject}\n\n${body}\n\n— snt-central-ops CEO 戰情 · ${new Date().toISOString()}` }) })
+        .then(r => ({ email: r.status })).catch(e => ({ email: String(e.message).slice(0, 60) })));
+      if (process.env.LINE_OPS_USER_ID && env.line) jobs.push(fetch('https://api.line.me/v2/bot/message/push', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.LINE_CHANNEL_TOKEN },
+        body: JSON.stringify({ to: process.env.LINE_OPS_USER_ID, messages: [{ type: 'text', text: `${subject}\n${body}`.slice(0, 1900) }] }) })
+        .then(r => ({ line: r.status })).catch(e => ({ line: String(e.message).slice(0, 60) })));
+      const results = await Promise.all(jobs);
+      return res.status(200).json({ ok: true, bot: 'alert-v1', channels: results.length ? results : [{ note: 'no channel configured (插鑰升級：RESEND_API_KEY／LINE_OPS_USER_ID)' }] });
+    }
     if (bot === 'ads') {
       if (req.method !== 'POST') return res.status(200).json({ ok: true, bot: 'ads-bridge-v1', meta_capi: env.meta ? 'armed' : 'sandbox', ga4_server: env.ga4 ? 'armed' : 'sandbox' });
       const b = await readBody(req); const ev = String(b.event || '').slice(0, 40);
@@ -576,7 +596,7 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
         nurture: nb.db ? { mode: nb.mode, assigned: nb.assigned, sent: (nb.sent || []).length, waiting: nb.waiting, outbox_sent: nb.outbox_sent || 0 } : { sandbox: true },
         marketing, wake, audited });
     }
-    return res.status(400).json({ error: 'unknown bot', hint: 'omni|funnel|seq|broadcast|ads|radar|omo|beat|status', bots: ['omni', 'funnel', 'seq', 'broadcast', 'ads', 'radar', 'omo', 'beat', 'status'] });
+    return res.status(400).json({ error: 'unknown bot', hint: 'omni|funnel|seq|broadcast|alert|ads|radar|omo|beat|status', bots: ['omni', 'funnel', 'seq', 'broadcast', 'alert', 'ads', 'radar', 'omo', 'beat', 'status'] });
   } catch (e) { return res.status(200).json({ ok: false, bot, degraded: true, error: String(e.message || e).slice(0, 140) }); }
 };
 module.exports.corps = { funnelScore, playbook, SEQUENCES, env: () => ({}) };
