@@ -36,7 +36,7 @@
   </div>
 </main>
 <script>
-var LIB={'餐飲':['午晚高峰不再漏單','顧客檔案自動长成','回購推播不用人盯'],'美容':['預約時段滿得快','案例牆永遠常新','放鳥率自動下降'],'房地產':['夜間諮詢有人接','案場故事可逛','來客意願先分級'],'Software':['Demo 授權自動寄','功能被看見','线索直接入 CRM'],'製造':['深夜詢盤即時接','型錄即點即讀','多語業務不睡覺'],'顧問':['痛點測驗前置','方案一目了然','續約自動喚醒'],'電商':['三秒抓住來客','夜間客服不打烊','回購自動經營'],'_':['門面煥新','接待在線','名單入帳']};
+var LIB={'餐飲':['午晚高峰不再漏單','顧客檔案自動長成','回購推播不用人盯'],'美容':['預約時段滿得快','案例牆永遠常新','放鳥率自動下降'],'房地產':['夜間諮詢有人接','案場故事可逛','來客意願先分級'],'Software':['Demo 授權自動寄','功能被看見','線索直接入 CRM'],'製造':['深夜詢盤即時接','型錄即點即讀','多語業務不睡覺'],'顧問':['痛點測驗前置','方案一目了然','續約自動喚醒'],'電商':['三秒抓住來客','夜間客服不打烊','回購自動經營'],'_':['門面煥新','接待在線','名單入帳']};
 function S(){return {brand:(document.getElementById('q1').value||'我的品牌').trim(),ind:document.getElementById('q2').value,sells:(document.getElementById('q3').value||'').split('\n').filter(Boolean).slice(0,3),contact:(document.getElementById('q4').value||'').trim(),col:document.getElementById('q5').value}}
 function b64(s){return btoa(unescape(encodeURIComponent(JSON.stringify(s))))}
 function esc(s){return String(s==null?'':s).replace(/[<>&"']/g,function(c){return {'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -57,13 +57,16 @@ function page(d){var bl=d.sells.length?d.sells:(LIB[d.ind]||LIB._);return ''+
 '<input id="e" placeholder="你的信箱" type="email"><textarea id="m" rows="2" placeholder="一句話需求（例：週末兩位）"></textarea>'+
 '<button onclick="sub()">送出・取得回覆</button><div id="r" style="margin-top:10px;font-size:14px"></div></div>'+
 '<div class="foot">「'+esc(d.brand)+'」由 <a href="https://xingdeng.tw/quick?src=yoursite">光曦星閣・光曦星軌 一鍵生成</a>｜升級 3D 全案點此</div>'+
-'<script>function sub(){var e=document.getElementById("e").value.trim(),m=document.getElementById("m").value.trim();if(!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$/.test(e)){document.getElementById("r").textContent="請留有效信箱";return}fetch("/api/leads",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({kind:"guest-site",email:e,message:m,company:'+(JSON.stringify(d.brand).replace(/</g,'\\u003c').replace(/>/g,'\\u003e'))+',industry:'+(JSON.stringify(d.ind).replace(/</g,'\\u003c').replace(/>/g,'\\u003e'))+',page:"/quick-render",intent:"from:'+location.hostname+'"})}).then(function(r){return r.json()}).then(function(d){document.getElementById("r").innerHTML=d.persisted?"✅ 已送達商家中控台，稍後回覆你":"已暫存，系統稍後補遞"}).catch(function(){document.getElementById("r").textContent="網路打盹，再試一次"})}<\/script><script>window.SNT_SITE_ID=window.SNT_SITE_ID||"tower";</script>
-<script src="/assets/snt-cdp.js" defer></script>
-<script src="/snt-family.js" defer></script>
-</body></html>'}
+'<script>function sub(){var e=document.getElementById("e").value.trim(),m=document.getElementById("m").value.trim();if(!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$/.test(e)){document.getElementById("r").textContent="請留有效信箱";return}fetch("/api/leads",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({kind:"guest-site",email:e,message:m,company:'+(JSON.stringify(d.brand).replace(/</g,'\\u003c').replace(/>/g,'\\u003e'))+',industry:'+(JSON.stringify(d.ind).replace(/</g,'\\u003c').replace(/>/g,'\\u003e'))+',page:"/quick-render",intent:"from:'+location.hostname+'"})}).then(function(r){return r.json()}).then(function(d){document.getElementById("r").innerHTML=d.persisted?"✅ 已送達商家中控台，稍後回覆你":"已暫存，系統稍後補遞"}).catch(function(){document.getElementById("r").textContent="網路打盹，再試一次"})}<\/script><script>window.SNT_SITE_ID=window.SNT_SITE_ID||"tower";<\/script>'+
+'<script src="/assets/snt-cdp.js" defer><\/script>'+
+'<script src="/snt-family.js" defer><\/script>'+
+'</body></html>'}
 function go1(){var d=S();var url='https://xingdeng.tw/api/corps?bot=site&h=render&d='+encodeURIComponent(b64(d));var o=document.getElementById('out');o.style.display='block';o.innerHTML='<b>✅ 你的品牌站上線中</b><p><a href="'+url+'" target="_blank" style="font-weight:800">→ 開新視窗預覽我的站</a><br><span style="font-size:12.5px;color:#64748B">此網址即你的「展示級官網」，可直接放進 IG Bio／名片；留單會進中控台（含來源標記 guest-site），你親眼看見完整獲客回路。</span></p>'}
 function go2(){var d=S();var h=page(d);var b=new Blob([h],{type:'text/html;charset=utf-8'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(d.brand||'my-site')+'.html';a.click();try{if(window.SNT&&SNT.omni)SNT.omni({event:'quick_download'})}catch(e){}}
 document.addEventListener('DOMContentLoaded',function(){if(!document.getElementById('q1').value)document.getElementById('q1').focus()});
 </script>
+<script>window.SNT_SITE_ID=window.SNT_SITE_ID||"tower";</script>
+<script src="/assets/snt-cdp.js" defer></script>
+<script src="/snt-family.js" defer></script>
 <script src="/assets/omni.js" defer></script>
 </body></html>

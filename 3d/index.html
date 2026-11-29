@@ -137,6 +137,19 @@ canvas#scene{position:fixed;inset:0;display:block;touch-action:none}
 <canvas id="scene"></canvas>
 
 <div id="boot"><div><div class="hex"><img src="/3d/logo-mark.png" alt="光曦星閣圖章"></div><p>ORBIT TOWER 啟動中</p></div></div>
+<script>
+/* boot 看門狗：module 載入失敗（CSP/網路/舊瀏覽器）時，8 秒後強制讓啟動畫面退場，
+   訪客至少能看到內容與導覽，不會整頁凍結在啟動畫面（2026-11-29 檢核加入）。 */
+setTimeout(function(){
+  var b=document.getElementById('boot');
+  if(b && b.parentNode){
+    b.style.transition='opacity .6s'; b.style.opacity='0';
+    setTimeout(function(){ if(b.parentNode) b.parentNode.removeChild(b); },700);
+    document.documentElement.style.overflowY='auto';
+    document.body.style.overflowY='auto';
+  }
+},8000);
+</script>
 
 <header class="ui top">
   <div class="brand"><div class="logo"><img src="/3d/logo-mark.png" alt="光曦星閣 SNT"></div><div><h1>光曦星閣・光曦星軌</h1><small>SINGULARITY NEXUS TECHNOLOGY</small></div></div>
