@@ -557,6 +557,15 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
       const wakeOne = ([name, url, method, body]) => fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) })
         .then(r => ({ name, status: r.status, ok: r.ok })).catch(e => ({ name, ok: false, error: String(e.message || e).slice(0, 60) }));
       const [pa, nb, wake] = await Promise.all([selfPulse(), nurtureTick(), Promise.all(WAKE.map(wakeOne))]);
+      /* 行銷戰情摘要：推播／客源／廣告管線就緒度（env 在位即升級，沙箱持續收單） */
+      const marketing = {
+        langs: ['zh-Hant', 'zh-Hans', 'en', 'ja'],
+        broadcast_line: process.env.LINE_CHANNEL_TOKEN ? 'live' : 'awaiting-line-token',
+        nurture_email: process.env.RESEND_API_KEY ? 'live' : 'awaiting-email-key',
+        ads_meta_capi: !!(process.env.FACEBOOK_PIXEL_ID && process.env.FACEBOOK_ACCESS_TOKEN),
+        ads_ga4_mp: !!(process.env.GA4_MEASUREMENT_ID && process.env.GA4_API_SECRET),
+        nurture_mode: nb.db ? nb.mode : 'sandbox',
+      };
       const sqlb = neon(); let audited = false;
       if (sqlb) { try {
         await sqlb`create table if not exists snt_pulse (id bigint generated always as identity primary key, ts timestamptz not null default now(), product text not null, type text not null, path text, msg text, ms numeric, release text)`;
@@ -565,7 +574,7 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
       } catch (e) {} }
       return res.status(200).json({ ok: true, bot: 'beat-v1', at: new Date().toISOString(), ms: Date.now() - t0, seo: pa,
         nurture: nb.db ? { mode: nb.mode, assigned: nb.assigned, sent: (nb.sent || []).length, waiting: nb.waiting, outbox_sent: nb.outbox_sent || 0 } : { sandbox: true },
-        wake, audited });
+        marketing, wake, audited });
     }
     return res.status(400).json({ error: 'unknown bot', hint: 'omni|funnel|seq|broadcast|ads|radar|omo|beat|status', bots: ['omni', 'funnel', 'seq', 'broadcast', 'ads', 'radar', 'omo', 'beat', 'status'] });
   } catch (e) { return res.status(200).json({ ok: false, bot, degraded: true, error: String(e.message || e).slice(0, 140) }); }

@@ -1,22 +1,22 @@
-/* 光曦星閣・全站語系基底 v2（繁中 base → EN/JA chrome 級翻譯）
+/* 光曦星閣・全站語系基底 v3（繁中 base → 簡中/EN/JA chrome 級翻譯）
    範圍：導覽列／頁尾／HUD 連結／CTA／指揮中樞共同介面元素；策略長對話與 3D 場景
    內容文字不受影響（引擎各走各的多語處理）。
    路由協定（hreflang 語意矩陣對應）：
-     ?(無 hl) → zh-Hant｜?hl=en → EN chrome｜?hl=ja → JA chrome
-   頁面 head 內已宣告各頁四語系 cluster（zh-Hant/en/ja/x-default，靜態為準）；
+     ?(無 hl) → zh-Hant｜?hl=zh-Hans → 簡中 chrome｜?hl=en → EN chrome｜?hl=ja → JA chrome
+   頁面 head 內已宣告各頁五語系 cluster（zh-Hant/zh-Hans/en/ja/x-default，靜態為準）；
    切換器走 URL replace + reload，保證 DOM 乾淨與位址可分享。 */
 (function () {
   var STORE = 'ot.lang';
   function readParam() {
     try {
       var p = new URLSearchParams(location.search).get('hl');
-      if (p === 'en' || p === 'ja') return p;
+      if (p === 'en' || p === 'ja' || p === 'zh-Hans') return p;
       if (p === 'zh') return null;
     } catch (e) {}
     return undefined;
   }
   var L = readParam();
-  if (L === undefined) { var s = localStorage.getItem(STORE); L = (/^(en|ja)$/.test(s) ? s : null); }
+  if (L === undefined) { var s = localStorage.getItem(STORE); L = (/^(en|ja|zh-Hans)$/.test(s) ? s : null); }
   else if (L) localStorage.setItem(STORE, L);
   else if (L === null) localStorage.removeItem(STORE);
 
@@ -83,6 +83,41 @@
     '匯出 JSON': { en: 'Export JSON', ja: 'JSON出力' }, '匯出 CSV': { en: 'Export CSV', ja: 'CSV出力' },
     '清空（連按兩次確認）': { en: 'Clear (double-click to confirm)', ja: 'クリア（2回クリックで確定）' },
   };
+  /* 簡中對照（chrome 級）：僅列繁簡異形鍵；同形鍵（品牌詞等）不需條目即維持原字 */
+  var S = {
+    '首頁': '首页', '趨勢文章': '趋势文章', '未來趨勢文章': '未来趋势文章', '研究報告': '研究报告',
+    '網站診斷': '网站诊断', '免費網站診斷': '免费网站诊断', '產品': '产品', 'AI 數位總部': 'AI 数字总部',
+    '全館編制': '全馆编制', '全館編制表': '全馆编制表', '懶人包展示櫃': '懒人包展示柜', '定價': '定价',
+    '方案與報價': '方案与报价', '常見問題': '常见问题', '關於': '关于', '聯繫': '联系', '聯絡業務': '联络业务',
+    '加入我們': '加入我们', '解決方案': '解决方案',
+    '體驗 光曦星軌': '体验 光曦星軌', '體驗 3D 展示館': '体验 3D 展示馆',
+    '免費下載 2026 趨勢報告': '免费下载 2026 趋势报告',
+    '《2026 AI 數位展示館趨勢報告》免費下載': '《2026 AI 数字展示馆趋势报告》免费下载',
+    '2026 趨勢報告': '2026 趋势报告',
+    '法律免責聲明': '法律免责声明', '免責聲明': '免责声明', '隱私權政策': '隐私权政策', '服務條款': '服务条款',
+    '返回官網': '← 返回官网', '加入 LINE 官方帳號': '加入 LINE 官方账号',
+    '加入 LINE 官方帳號・AI 部門顧問': '加入 LINE 官方账号・AI 部门顾问',
+    '💬 LINE 官方帳號': '💬 LINE 官方账号', 'AI 戰略長': 'AI 战略长',
+    '產生報價單＋ROI 摘要': '生成报价单＋ROI 摘要', '產生報價單': '生成报价单',
+    '產生報價單・預約 Demo': '生成报价单・预约 Demo', '取得企業報價單（含 ROI）': '获取企业报价单（含 ROI）',
+    '𝗧 產生報價單': '𝗧 生成报价单', '把這層進駐你的企業 →': '把这层进驻你的企业 →',
+    '拖曳旋轉・滾輪／雙指縮放・點擊左側樓層': '拖曳旋转・滚轮／双指缩放・点击左侧楼层',
+    '行銷站｜未來趨勢文章': '营销站｜未来趋势文章', '預約導覽 Demo': '预约导览 Demo',
+    '光曦星閣官網｜行銷站': '光曦星閣官网｜营销站', '線上報價單・付款方式': '在线报价单・付款方式',
+    '拾光引 SNT｜命理雙域站': '拾光引 SNT｜命理双域站', '拾光引 SNT・命理雙域站': '拾光引 SNT・命理双域站',
+    '拾光引 VIP 體驗': '拾光引 VIP 体验', '光曦星軌 總部': '光曦星軌 总部',
+    '產生商業報價單＋沙箱定金 →': '生成商业报价单＋沙箱定金 →',
+    '延伸閱讀・從 AI 戰略長開始': '延伸阅读・从 AI 战略长开始', '雙星互鏈：': '双星互链：',
+    'SNT 集團直達': 'SNT 集团直达', '拾光引・命理雙域站 ↗': '拾光引・命理双域站 ↗',
+    '線上報價單': '在线报价单', '命理雙域站・拾光引': '命理双域站・拾光引',
+    'AI 崗位': 'AI 岗位', '官網': '官网', '3D 總部': '3D 总部', '報價單': '报价单',
+    '光曜 光曦星軌｜3D 數位總部 →': '光曜 光曦星軌｜3D 数字总部 →',
+    '官網｜xingdeng.tw': '官网｜xingdeng.tw', '光曦星閣官網｜xingdeng.tw': '光曦星閣官网｜xingdeng.tw',
+    '電子名片': '电子名片', '光曦星閣 官網': '光曦星閣 官网', '回報價工具': '回报价工具',
+    '人工諮詢': '人工咨询', '收單台（本機）': '收单台（本机）',
+    '匯出 JSON': '汇出 JSON', '匯出 CSV': '汇出 CSV', '清空（連按兩次確認）': '清空（连按两次确认）',
+  };
+  for (var kk in S) { if (D[kk]) D[kk]['zh-Hans'] = S[kk]; }
   var PREFIX = /^[\u2197\u2196\u2196\u26a1\ud83e\uddfe\ud83c\udf05\u2728\ud83d\udcb3\ud83d\udcbc\ud83d\udef0\ud83d\udce5\ud83d\udcda\ud83d\udc64\u2b50\ud83c\udfe2\ud83d\ude80\ud83d\udd2c\ud83e\udded\ud83d\udc4b\ud83d\udcc5\ud83e\udd16\ud83d\udebb\ud83c\udfc5\ud83d\udca1\ud83d\udd17\ud83d\udcdd\ud83d\udee0\ufe0f\u2705\u2795\u2705]+/u;
   function strip(t) { return t.replace(PREFIX, '').replace(/\s+$/, '').replace(/^[•·]+\s*/, ''); }
   function tr(txt) {
@@ -102,7 +137,7 @@
     hits.forEach(function (h) { h[0].nodeValue = h[1]; });
   }
   function applyLangAttr() {
-    document.documentElement.setAttribute('lang', L === 'en' ? 'en' : L === 'ja' ? 'ja' : 'zh-Hant');
+    document.documentElement.setAttribute('lang', L === 'en' ? 'en' : L === 'ja' ? 'ja' : L === 'zh-Hans' ? 'zh-Hans' : 'zh-Hant');
   }
   function apply() {
     applyLangAttr();
@@ -123,7 +158,7 @@
   function buildGroup(dark) {
     var group = document.createElement('div');
     group.style.cssText = groupStyle(dark); group.className = 'lang-switch';
-    [['zh', '繁中'], ['en', 'EN'], ['ja', '日']].forEach(function (o) {
+    [['zh', '繁中'], ['zh-Hans', '简中'], ['en', 'EN'], ['ja', '日']].forEach(function (o) {
       var on = (o[0] === 'zh' ? !L : L === o[0]);
       var b = document.createElement('button'); b.textContent = o[1];
       b.setAttribute('aria-label', 'switch language ' + o[0]);
