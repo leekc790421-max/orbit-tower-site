@@ -144,7 +144,25 @@
 <p>用戶說話／上傳照片 → [ASR／STT 轉文字]＋[VLM 看圖] → [Embedding 找知識庫] → [Reranker 重排] → [SLM／MoE 選專家推理] → [Agentic 拆任務＋調工具：起卦／試算／預約] → [驗證：價格口徑對嗎？邊界說了嗎？] → [TTS 唸結果＋文字版＋下一步]。任何一步驗證不過，就回退，不硬做。</p>
 <h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v3 原則：三個不自建</h3>
 <p>1) 不自建大模型：SLM、MoE、VLM、ASR、TTS 全部用現成模型＋API。2) 不自建知識庫幻覺：Embedding、Reranker 只從自有事實庫找，不從網路亂找。3) 不讓模型直接決定價格、結果：VLM 只輔助判斷，SLM 只做低風險任務，最終價格以丈量後分項報價為準，最終占卜結果以娛樂用途聲明為界。</p>
-<p><b>v3 結論：Agentic 型 AI 的價值不是「模型更大」，而是「流水線更穩」。聽對、看對、找到對、排對、叫對專家、做對、說對，七對才叫 Agentic。缺一對，Agent 就會選別人。</b></p></article>
+<p><b>v3 結論：Agentic 型 AI 的價值不是「模型更大」，而是「流水線更穩」。聽對、看對、找到對、排對、叫對專家、做對、說對，七對才叫 Agentic。缺一對，Agent 就會選別人。</b></p>
+<h2 class="text-xl lg:text-2xl font-black text-slate-900 mt-10 mb-4 border-l-4 border-cyan-400 pl-3">進版 v4：主動推薦生產化 — 從被動回應到主動出卡（2026-12-03 生效）</h2>
+<p><b>本章為 v4 進版新增。白皮書第 2 章定義了 Agent「被問才答」的決策鏈；v4 把「主動推薦」從概念變成已上線的生產系統，並以三層降級鏈保證「永不出現空白與 5xx」。</b></p>
+
+<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.1 生產架構（文字版）</h3>
+<p>訪客 → 前端推薦卡組件（首訪／停留／收尾三觸發點）→ Vercel serverless proxy（/api/recommend、/api/agent、/api/ai/health）→ GLM（z.ai）主引擎 → 備援 LLM → 規則型保底 → 回卡（headline／reply／CTA／chips）。回應一律帶 source（glm／rule）與 degraded 旗標，供驗收與稽核。健康檢查 /api/ai/health 公開可見：引擎順序、各 provider configured 與熔斷狀態。</p>
+
+<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.2 金鑰與注入防護</h3>
+<p>延續第 5 章「無登入牆的邊界」：推薦服務不收個人資料、不存對話原文。所有 provider API key 僅存伺服器端環境變數，前端 bundle 永不包含任何 key；proxy 僅接受站內白名單 CTA，防提示注入誘導外連；每 IP 20 秒節流；provider 級熔斷（circuit breaker），故障自動降級為規則卡，可用性優先。</p>
+
+<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.3 Agentic 工具面（ReAct-lite）</h3>
+<p>/api/agent 以 ReAct-lite 迴圈（規劃→工具→觀察→綜合，≤3 步）執行；工具白名單＝站內真資料（方案檢索／水晶球／FAQ 語意檢索／節氣／推薦）。工具輸出即接地來源，模型僅負責組織語言，禁止憑空生成事實；降級時改用規則型模板，內容仍全部來自站內資料。</p>
+
+<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.4 視覺與圖資治理</h3>
+<p>背景輪替（vip dawn／night 兩景）與 decoration 圖資 v3 重製，均以「原圖入庫 → 壓縮轉檔 → byte 級驗證 → 回寫 repo」流程上架；圖資異動視同內容異動，納入本憲法版本紀錄。背景與站點深淺主題以 data-bg 屬性聯動，按時段切換。</p>
+
+<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.5 驗收與 KPI（併入第 9 章）</h3>
+<p>新增指標：推薦卡 source=glm 比例（目標 ≥90%）、降級率（目標 &lt;10%）、推薦卡點擊率、零 5xx。2026-12-03 基線：source=glm、degraded=false、health zai configured=true、五站憲法頁全 200、背景 byte 級一致（dawn 72,220B／night 117,472B）、decoration 六圖亮度 97–170。</p>
+</article>
 <div class="mt-8 grid sm:grid-cols-2 gap-4">
   <a href="/constitution/proposal" class="rounded-2xl bg-white border border-gray-200 p-6 hover:shadow-md transition block"><div class="font-bold text-slate-900 mb-1"><span class="text-amber-600 mr-2">✎</span>SNT 2027 企劃書 v3</div><p class="text-sm text-slate-600">90 天執行計畫 · llms.txt v2 · robots 分離 · JSON-LD · Agent Manifest · 可驗證內容供給。</p></a>
   <a href="/constitution/whitepaper" class="rounded-2xl bg-white border border-gray-200 p-6 hover:shadow-md transition block"><div class="font-bold text-slate-900 mb-1"><span class="text-cyan-600 mr-2">▤</span>SNT 2027 白皮書 v3</div><p class="text-sm text-slate-600">Agent-Ready 四層架構 · 協議定位 · Agentic 型 AI 全棧（SLM／MoE／VLM／ASR／TTS／Embedding／Reranker）。</p></a>
@@ -156,7 +174,7 @@
     <div class="flex flex-col sm:flex-row items-center justify-between gap-4 mb-4">
       <div class="flex items-center gap-2">
         <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-600 to-yellow-500 flex items-center justify-center"><span class="text-white font-bold text-[10px]">憲</span></div>
-        <span class="font-bold text-white text-sm">SNT 集團最高憲法 · 增補篇 v3</span>
+        <span class="font-bold text-white text-sm">SNT 集團最高憲法 · 增補篇 v3·v4</span>
       </div>
       <div class="text-xs text-slate-400">生效 2026-12-03 · 核定主體：業主（leekc790421）· <a class="underline hover:text-white" href="/constitution">返回憲法首頁</a></div>
     </div>
