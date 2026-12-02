@@ -1,4 +1,3 @@
-node_modules
+README.md
+README-部署說明.txt
 .git
-*.log
-admin/

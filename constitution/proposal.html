@@ -251,25 +251,6 @@ Sitemap: https://vip.xingdeng.tw/sitemap.xml
 <p>成本原則：SLM、MoE 是為了省錢、省延遲，不是為了炫技。先用大模型跑通、引用準確度達 80% 再降級，降級後重測一次引用準確度，掉了就升回來。</p>
 <h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v3 驗收（加到第 9 章）</h3>
 <p>新增 3 項驗收：1) Embedding＋Reranker 測試：10 題查詢，前 1 條就是正確價格表／正確 FAQ 的比例 ≥ 80%。2) ASR＋TTS 測試：語音輸入 10 次，轉文字正確 ≥ 90%，TTS 朗讀後用戶能複述區間＋口徑。3) VLM 測試：10 張房間照片，VLM 判斷格局正確 ≥ 80%，且每一次都先問「我看到的是 XX，對嗎？」才進試算。</p>
-<h2 class="text-xl lg:text-2xl font-black text-slate-900 mt-10 mb-4 border-l-4 border-amber-400 pl-3">進版 v4：GLM AI 主動推薦上線 ＋ 最高憲法頁全站上架 ＋ 站點視覺輪替（2026-12-03 生效）</h2>
-<p><b>本章為 v4 進版新增，只記錄「已上線、已驗證」的交付物。原則不變：寫進憲法的每一項都必須在線上真實可驗——寫的是事實，不是承諾。</b></p>
-
-<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.1 GLM AI 主動推薦（vip.xingdeng.tw，已上線並實測）</h3>
-<p>定位：訪客體驗從「等被問」升級為「主動推」。GLM 依當前頁面、時段、卦象／水晶球脈絡，在三個觸發點（首訪、頁面停留、收尾離站）主動產出推薦卡（標題＋短答＋CTA＋chips）。三層引擎降級鏈：GLM（z.ai）主 → 備援 LLM → 規則型推薦卡保底；任何一層故障都不會 5xx、不會空白。</p>
-<div class="doc-tbl-wrap"><table><tr><th>層</th><th>內容</th><th>已上線證據</th></tr><tr><td>前端</td><td>推薦卡組件：首訪／停留／收尾三觸發點，依頁面與時段出卡</td><td>vip.xingdeng.tw 各頁面</td></tr><tr><td>代理</td><td>/api/recommend（推薦卡）、/api/agent（Agentic 迴圈）、/api/ai/health（公開健康檢查）</td><td>三端點 HTTP 200</td></tr><tr><td>引擎</td><td>GLM 主 → 備援 LLM → 規則保底，provider 級熔斷</td><td>health：zai configured=true</td></tr><tr><td>防護</td><td>API key 僅存 Vercel 伺服器端環境變數，前端永不接觸；CTA 僅站內白名單連結；每 IP 20 秒節流；禁編造價格與案例（紅線同第 10 章）</td><td>proxy 架構實測 degraded=false</td></tr></table></div>
-<p>Agentic 型（/api/agent）：ReAct-lite 迴圈（規劃→工具→觀察→綜合，最多 3 步）；工具白名單＝站內真資料：方案檢索、水晶球、FAQ 語意檢索、節氣、推薦。實測（2026-12-03）：POST /api/recommend 回應 <b>source=glm、degraded=false</b>，產出「深夜靈感時刻」推薦卡＋chips；GET /api/ai/health 回應 zai configured=true，任何人可稽核。</p>
-
-<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.2 vip 站日夜背景輪替（集團原創星盤，已上線）</h3>
-<p>兩張集團原創星盤背景：白晝版（八卦星盤·雲海雪山）＝ /bg-dawn.webp、夜空版（星座盤·望遠鏡海景）＝ /bg-night.webp（1706×960 WebP，72KB／117KB，平均亮度 222／42，與站點深淺主題聯動）。機制：data-bg 屬性＋CSS 依時段切換 dawn／night。原圖已回寫 GitHub repo（public/），事實源單一。</p>
-
-<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.3 decoration 站圖資 v3 重製（黑照終結，已上線）</h3>
-<p>六張施工照全量重製上架（hero-living／wardrobe／kitchen／w2／w4／craft-hands，均 -v3 版）。線上實測六張 HTTP 200、平均亮度 97–170，黑照問題終結。</p>
-
-<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.4 最高憲法頁全站上架（已上線）</h3>
-<p>constitution.html（總覽）＋ constitution/proposal.html ＋ constitution/whitepaper.html 三頁，self-contained HTML（內嵌 CSS、零外部 JS 依賴）上架五站：www.xingdeng.tw、tower.xingdeng.tw、vip.xingdeng.tw、decoration.xingdeng.tw、orbit.xingdeng.tw；各站 llms.txt 增「憲法依據」行，母版正本 xingdeng.tw/constitution。</p>
-
-<h3 class="text-lg font-bold text-slate-900 mt-8 mb-3">v4.5 驗收（併入第 9 章，2026-12-03 基線）</h3>
-<div class="doc-tbl-wrap"><table><tr><th>項目</th><th>驗收標準</th><th>實測</th></tr><tr><td>五站憲法頁</td><td>HTTP 200（母版 xingdeng.tw/constitution）</td><td>全部 200</td></tr><tr><td>GLM 主動推薦</td><td>source=glm 且非降級</td><td>source=glm、degraded=false</td></tr><tr><td>健康檢查</td><td>zai configured</td><td>true</td></tr><tr><td>背景輪替</td><td>線上檔與入庫檔 byte 級一致</td><td>dawn 72,220B／night 117,472B</td></tr><tr><td>decoration 圖資</td><td>六圖 200 且亮度正常</td><td>亮度 97–170</td></tr></table></div>
 </article>
 <div class="mt-8 grid sm:grid-cols-2 gap-4">
   <a href="/constitution/proposal" class="rounded-2xl bg-white border border-gray-200 p-6 hover:shadow-md transition block"><div class="font-bold text-slate-900 mb-1"><span class="text-amber-600 mr-2">✎</span>SNT 2027 企劃書 v3</div><p class="text-sm text-slate-600">90 天執行計畫 · llms.txt v2 · robots 分離 · JSON-LD · Agent Manifest · 可驗證內容供給。</p></a>
