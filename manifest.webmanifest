@@ -1,0 +1,82 @@
+{
+  "id": "/",
+  "name": "光曦星閣｜會自己接客的企業官網",
+  "short_name": "光曦星閣",
+  "description": "中小企業官網升級成 24 小時會接客的數位門面：一鍵架網懶人包 NT$1,980 起。",
+  "lang": "zh-Hant",
+  "dir": "ltr",
+  "start_url": "/?utm_source=pwa&utm_medium=app_icon",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "portrait",
+  "theme_color": "#2563EB",
+  "background_color": "#1E293B",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "方案價格",
+      "short_name": "方案",
+      "url": "/pricing/?utm_source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "關於我們",
+      "short_name": "關於",
+      "url": "/about/?utm_source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "聯絡我們",
+      "short_name": "聯絡",
+      "url": "/contact/?utm_source=pwa_shortcut",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

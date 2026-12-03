@@ -148,3 +148,6 @@
     console.log('[SNT] ads-bridge 埋點上崗（沙箱零鑰＝只驗收不外呼）');
   }catch(e){}
 })();
+
+/* PWA bootstrap（比照 cosmosphere-vip：註冊 SW / head 補齊 / 安裝提示） */
+(function(){try{if(!window.__SNT_PWA__){var s=document.createElement('script');s.src='/pwa.js';s.defer=true;document.head.appendChild(s);}}catch(e){}})();
