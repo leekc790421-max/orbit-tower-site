@@ -30,7 +30,6 @@
 /kits/preview/shop
 /legal
 /orbit-tower
-/orbit3d
 /pricing
 /privacy
 /quick
