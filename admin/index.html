@@ -1,6 +1,12 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
-<head><style>
+<head>
+  <link rel="manifest" href="/manifest.webmanifest"/>
+<meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#2563EB">
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="光曦星閣"/>
+<link rel="apple-touch-icon" href="/icons/icon-180.png"/><style>
 @font-face { font-family: "Optimistic"; font-style: normal; font-weight: 400 600; font-display: swap; src: url("/fonts/OptimisticAI_VF_Optimized.woff2") format("woff2"); }
 @font-face { font-family: "Optimistic Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/OptimisticMono_W_TextRegular.woff2") format("woff2"); }
 :where(html) { font-family: "Optimistic", system-ui, sans-serif; }
@@ -180,5 +186,6 @@ function testAll(){domains.forEach((d,i)=>setTimeout(()=>testOne(i),i*300));}
 function exportCSV(){let rows=[['時間','來源','客人','意圖','狀態','下一步'],...leads.map(l=>[l.t,l.src,l.name,l.intent,l.status,l.next])];let csv='\ufeff'+rows.map(r=>r.join(',')).join('\n');let blob=new Blob([csv],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='snt-leads.csv';a.click();logLine('info','名單 CSV 已匯出（本機下載）');}
 renderKPIs();renderAI();renderDomains();renderLeads();renderAlerts();logLine('info','SNT v7.2 戰情室已啟動 · DEMO 模式');
 </script>
+  <script src="/pwa.js" defer></script>
 </body>
 </html>

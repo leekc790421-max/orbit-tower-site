@@ -5,7 +5,7 @@
  *   - 靜態資源：cache-first
  *   - 其餘同源 GET：stale-while-revalidate
  */
-const VER = 'snt-pwa-tower-v1';
+const VER = 'snt-pwa-tower-v2';
 const STATIC_CACHE = VER + '-static';
 const PAGE_CACHE = VER + '-pages';
 const PRECACHE = [
