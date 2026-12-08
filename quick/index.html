@@ -67,7 +67,7 @@ function page(d){var bl=d.sells.length?d.sells:(LIB[d.ind]||LIB._);return ''+
 '<script src="/assets/snt-cdp.js" defer><\/script>'+
 '<script src="/snt-family.js" defer><\/script>'+
 '  <script src="/pwa.js" defer></script>
-</body></html>'}
+<script src="/xd-funnel.js" defer></script><script src="/snt-track.js" defer></script></body></html>'}
 function go1(){var d=S();var url='https://xingdeng.tw/api/corps?bot=site&h=render&d='+encodeURIComponent(b64(d));var o=document.getElementById('out');o.style.display='block';o.innerHTML='<b>✅ 你的品牌站上線中</b><p><a href="'+url+'" target="_blank" style="font-weight:800">→ 開新視窗預覽我的站</a><br><span style="font-size:12.5px;color:#64748B">此網址即你的「展示級官網」，可直接放進 IG Bio／名片；留單會進中控台（含來源標記 guest-site），你親眼看見完整獲客回路。</span></p>'}
 function go2(){var d=S();var h=page(d);var b=new Blob([h],{type:'text/html;charset=utf-8'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(d.brand||'my-site')+'.html';a.click();try{if(window.SNT&&SNT.omni)SNT.omni({event:'quick_download'})}catch(e){}}
 document.addEventListener('DOMContentLoaded',function(){if(!document.getElementById('q1').value)document.getElementById('q1').focus()});
@@ -76,4 +76,4 @@ document.addEventListener('DOMContentLoaded',function(){if(!document.getElementB
 <script src="/assets/snt-cdp.js" defer></script>
 <script src="/snt-family.js" defer></script>
 <script src="/assets/omni.js" defer></script>
-</body></html>
+<script src="/xd-funnel.js" defer></script><script src="/snt-track.js" defer></script></body></html>

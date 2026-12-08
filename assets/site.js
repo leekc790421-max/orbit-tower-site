@@ -83,10 +83,19 @@
         if (cp) cp.addEventListener('click', function () { navigator.clipboard.writeText(payload).then(function () { cp.textContent = '✓ 已複製，貼至 service@xingdeng.tw 即完成'; setTimeout(function () { cp.textContent = '複製表單內容'; }, 2800); }); });
       }
       btn.disabled = true; btn.textContent = '送件中…';
+      var xdf = (window.xdFunnel && window.xdFunnel.params) || {};
+      var xdConsent = !!(consent && consent.checked);
+      try { window.xdFunnel && window.xdFunnel.lead({ cta: String(data.type), offer: data.type === 'report' ? 'report' : 'trial', contact_channel: 'form', consent: xdConsent }); } catch (e) {}
       var ctl = ('AbortController' in window) ? new AbortController() : null;
       if (ctl) setTimeout(function () { ctl.abort(); }, 8000);
       fetch('/api/leads', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: ctl ? ctl.signal : undefined,
-        body: JSON.stringify({ kind: 'form-' + data.type, page: location.pathname, form: data.fields })
+        body: JSON.stringify({ kind: 'form-' + data.type, page: location.pathname, form: data.fields,
+          /* 客源引流口：沿用既有 /api/leads，加歸因欄位（不另開後端） */
+          r: (window.xdFunnel && window.xdFunnel.currentR()) || 'tower_hero_trial',
+          utm_source: xdf.utm_source || '', utm_medium: xdf.utm_medium || '',
+          utm_campaign: xdf.utm_campaign || '', utm_content: xdf.utm_content || '',
+          cta: String(data.type), offer: data.type === 'report' ? 'report' : 'trial',
+          contact_channel: 'form', consent: xdConsent })
       }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok && j && j.ok !== false, j: j }; }); })
         .then(function (res) {
           track('lead_' + data.type + '_sent');

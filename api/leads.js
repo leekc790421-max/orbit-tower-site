@@ -110,6 +110,16 @@ module.exports = async function handler(req, res) {
       r: String(m.r || m.role || ''), c: String(m.c || m.content || '').slice(0, 400)
     })) : [],
     at: new Date().toISOString(),
+    /* 客源引流口：歸因欄位（入 console 日誌池與上游轉送；DB 欄位結構不動） */
+    r: clip(b.r, 60),
+    utm_source: clip(b.utm_source, 80),
+    utm_medium: clip(b.utm_medium, 80),
+    utm_campaign: clip(b.utm_campaign, 80),
+    utm_content: clip(b.utm_content, 80),
+    cta: clip(b.cta, 60),
+    offer: clip(b.offer, 40),
+    contact_channel: clip(b.contact_channel, 10),
+    consent: b.consent === true,
     ip: (req.headers || {})['x-forwarded-for'] || ''
   };
   /* 獲客漏斗評分（與 corps funnel 同步——重複系刻意） */
