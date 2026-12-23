@@ -58,9 +58,13 @@ module.exports = async function handler(req, res) {
   // 名單查看端（老闆不用開 Neon 控制台）：GET /api/leads，secret 走 header（ZD-P1-02：secret 不得出現在 URL，避免被代理/日誌留存）
   // 用法：curl -H "x-webhook-secret: <WEBHOOK_SECRET>" "https://tower.xingdeng.tw/api/leads?n=25"（或 Authorization: Bearer <secret>）
   if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');  // ZD-P1-02：名單回應不得被任何快取保存
     const provided = String((req.headers && req.headers['x-webhook-secret']) || '').trim()
       || String((req.headers && req.headers.authorization) || '').replace(/^Bearer\s+/i, '').trim();
-    if (!process.env.WEBHOOK_SECRET || !provided || provided !== process.env.WEBHOOK_SECRET) return res.status(401).json({ error: 'bad or missing x-webhook-secret header（URL query 傳 secret 已停用）' });
+    const secret = String(process.env.WEBHOOK_SECRET || '');
+    let diff = 1;  // 預設不符；長度一致才進逐字元 timing-safe 比對
+    if (secret && provided && provided.length === secret.length) { diff = 0; for (let i = 0; i < secret.length; i++) diff |= secret.charCodeAt(i) ^ provided.charCodeAt(i); }
+    if (diff !== 0) return res.status(401).json({ error: 'bad or missing x-webhook-secret header（URL query 傳 secret 已停用）' });
     const n = Math.min(Number(new URL(req.url, 'http://x').searchParams.get('n') || 25), 100);
     const sql = neon(); if (!sql) return res.status(503).json({ ok: false, note: '驅動/DB 未就緒', backend: NURL ? 'no-driver' : 'no-env' });
     try {
@@ -140,16 +144,16 @@ module.exports = async function handler(req, res) {
     lead.funnel_tier = lead.funnel_score >= 70 ? 'hot' : lead.funnel_score >= 40 ? 'warm' : 'cold';
   } catch (e) { lead.funnel_score = null; }
 
-  /* ZD-P0-02 修復：runtime log 一律零個資（email/電話/姓名/IP/訊息內容/transcript/secret 不得進 log）。
-     保留非個資欄位供觀測與對帳；email 僅以 SHA-256 前 12 碼單向雜湊出現（不可還原）。
-     完整 lead 內容只走兩條受控路徑：① DB 持久化 ② 業主自有的 LEAD_PUSH_URL 推送（非 log）。 */
-  const emailHash = email ? require('crypto').createHash('sha256').update(String(email).trim().toLowerCase()).digest('hex').slice(0, 12) : '';
+  /* ZD-P0-02 修復（R2）：runtime log 僅記 allowlist——非識別性欄位＋隨機 correlation ID。
+     email/姓名/電話/訊息/transcript/IP/secret/request body 及其雜湊一律不進 log（topic 亦為用戶內容，僅入 DB）。
+     完整 lead 內容只走兩條受控路徑：① DB 持久化 ② 業主自有的 LEAD_PUSH_URL 推送（非 log；傳輸/保存/刪除規則由 owner 管理——見交接包 owner 行動項）。 */
+  const cid = require('crypto').randomUUID();
   console.log('LEAD ' + JSON.stringify({
-    kind: lead.kind, site: lead.site, source: lead.source, page: lead.page, intent: lead.intent,
-    order_status: lead.order_status, quote_id: lead.quote_id, topic: lead.topic, r: lead.r,
+    cid, kind: lead.kind, site: lead.site, source: lead.source, page: lead.page, intent: lead.intent,
+    order_status: lead.order_status, quote_id: lead.quote_id, r: lead.r,
     utm_source: lead.utm_source, utm_medium: lead.utm_medium, utm_campaign: lead.utm_campaign,
     utm_content: lead.utm_content, cta: lead.cta, offer: lead.offer, contact_channel: lead.contact_channel,
-    consent: lead.consent, email_hash: emailHash,
+    consent: lead.consent,
     msg_len: String(lead.message || '').length,
     transcript_turns: Array.isArray(lead.transcript) ? lead.transcript.length : 0,
     funnel_score: lead.funnel_score, funnel_tier: lead.funnel_tier, at: lead.at
