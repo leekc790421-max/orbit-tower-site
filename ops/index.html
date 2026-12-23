@@ -32,6 +32,9 @@
  <div class="warn">真實訂單以 ① 為準（GET /api/leads；secret 走 header 不落 URL）。核銷作業：匯款到帳（銀行備註 OC）後，於業務系統登記 <code>POST /api/order {action:'reconcile', ref, oc, transfer_ref}</code>（x-webhook-secret header）——核銷完成後訂單狀態改「已確認收款」並自動 Email 通知客戶啟動履約。站方後台不儲存任何訪客個人資料於本機以外位置。</div>
 </div><script>
 /* ZD-INT-01：ops 頁接真實收單池（不再以 localStorage 當正式訂單來源） */
+/* 覆核 #3：渲染前 HTML 跳脫（收單池欄位可由外部寫入）＋CSV 公式注入防護 */
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
+function csvSafe(v){v=String(v==null?'':v);return /^[=+\-@]/.test(v)?"'"+v:v}
 var R=null;
 function maskEmail(e){e=String(e||'');return e?e.slice(0,2)+'***'+(e.indexOf('@')>-1?'@'+e.split('@')[1]:''):''}
 async function loadReal(){
@@ -49,7 +52,7 @@ async function loadReal(){
   var html='<table><tr><th>時間</th><th>訂單編號</th><th>OC 對帳碼</th><th>狀態</th><th>金額</th><th>客戶</th></tr>'+
    (rows.length?rows.map(function(l){
     var st=l.order_status==='reconciled'?'<span class="paid">已核銷・履約中</span>':'<span class="pend">待付款／待核銷</span>';
-    return '<tr><td style="white-space:nowrap">'+String(l.at||'').replace('T',' ').slice(0,16)+'</td><td class="tag">'+(l.quote_id||'—')+'</td><td class="oc">'+(l.oc||'—')+'</td><td>'+st+'</td><td>'+((l.amount!=null)?((l.currency||'TWD')+' '+l.amount):'—')+'</td><td>'+maskEmail(l.email)+'</td></tr>'
+    return '<tr><td style="white-space:nowrap">'+esc(String(l.at||'').replace('T',' ').slice(0,16))+'</td><td class="tag">'+esc(l.quote_id||'—')+'</td><td class="oc">'+esc(l.oc||'—')+'</td><td>'+st+'</td><td>'+esc((l.amount!=null)?((l.currency||'TWD')+' '+l.amount):'—')+'</td><td>'+esc(maskEmail(l.email))+'</td></tr>'
    }).join(''):'<tr><td colspan="6">收單池內尚無訂單（quote_id 記錄）</td></tr>')+'</table>';
   var nlead=R.length-rows.length;
   document.getElementById('real').innerHTML=html+'<p class="sub" style="margin-top:10px">訂單 '+rows.length+' 筆・其他名單 '+(nlead>0?nlead:0)+' 筆（近 100 筆內）。核銷後金流狀態以本表為準；未核銷一律不得視為已收款。</p>';
@@ -60,7 +63,7 @@ async function loadReal(){
 document.getElementById('load').addEventListener('click',loadReal);
 try{var ps=sessionStorage.getItem('xd.opsSecret');if(ps){document.getElementById('secret').value=ps;}}catch(e){}
 document.getElementById('rexp')&&document.getElementById('rexp').addEventListener('click',function(){if(R)dl('tower-orders.json',JSON.stringify(R,null,1))});
-document.getElementById('rcsv')&&document.getElementById('rcsv').addEventListener('click',function(){if(!R)return;var rows=[['時間','kind','site','訂單編號','OC','狀態','金額','幣別','客戶(遮罩)']].concat(R.map(function(l){return [l.at,l.kind,l.site,l.quote_id,l.oc,l.order_status||'',l.amount==null?'':l.amount,l.currency||'',maskEmail(l.email)]}));dl('tower-orders.csv','\ufeff'+rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n'))});
+document.getElementById('rcsv')&&document.getElementById('rcsv').addEventListener('click',function(){if(!R)return;var rows=[['時間','kind','site','訂單編號','OC','狀態','金額','幣別','客戶(遮罩)']].concat(R.map(function(l){return [l.at,l.kind,l.site,l.quote_id,l.oc,l.order_status||'',l.amount==null?'':l.amount,l.currency||'',maskEmail(l.email)].map(csvSafe)}));dl('tower-orders.csv','\ufeff'+rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n'))});
 
 var L=[];try{L=JSON.parse(localStorage.getItem('ot.leads'))||[]}catch(e){}
 var box=document.getElementById('box');

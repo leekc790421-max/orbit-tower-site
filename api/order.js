@@ -11,11 +11,12 @@ function orderId() { return 'ORD-' + String(Date.now()).slice(-6) + '-' + Math.r
 const OC_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // 去除易混淆字元（I L O 0 1）
 function ocCheck(core) { let s = 0; for (let i = 0; i < core.length; i++) s = (s * 31 + OC_ALPHABET.indexOf(core[i])) % 337; return OC_ALPHABET[s % OC_ALPHABET.length] + OC_ALPHABET[Math.floor(s / OC_ALPHABET.length) % OC_ALPHABET.length]; }
 function makeOC() { const b = require('crypto').randomBytes(12); let core = ''; for (let i = 0; i < 6; i++) core += OC_ALPHABET[b[i] % OC_ALPHABET.length]; if (new Set(core).size < 3) return makeOC(); return core + ocCheck(core); }
-function ocValid(oc) { const t = String(oc || '').toUpperCase().trim(); if (!/^[A-HJ-NP-Z2-9]{6}[A-HJ-NP-Z2-9]{2}$/.test(t)) return false; return ocCheck(t.slice(0, 6)) === t.slice(6); }
+/* 覆核 #11：regex 收斂為與字母表完全一致（原 [A-HJ-NP-Z2-9] 誤排 K 而漏排 L——字母表含 K、不含 L） */
+function ocValid(oc) { const t = String(oc || '').toUpperCase().trim(); if (!/^[A-HJ-KM-NP-Z2-9]{8}$/.test(t)) return false; return ocCheck(t.slice(0, 6)) === t.slice(6); }
 
-/* 訂單事件通知：人工通道的觸發訊號（管理員 LINE）。Mock/真實分離：非 production 一律 log-only（不外發）。 */
+/* 訂單事件通知：人工通道的觸發訊號（管理員 LINE）。Mock/真實分離：非 production（含未設 VERCEL_ENV 的非常規環境）一律 log-only（覆核 #7）。 */
 async function notifyOps(text) {
-  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') { console.log('OPS_NOTIFY_MOCK ' + text); return; }
+  if (process.env.VERCEL_ENV !== 'production') { console.log('OPS_NOTIFY_MOCK ' + text); return; }
   const token = process.env.LINE_CHANNEL_TOKEN || process.env.LINE_CHANNEL_ACCESS_TOKEN || '';
   const tos = String(process.env.LINE_OPS_RECIPIENTS || '').split(',').map(s => s.trim()).filter(Boolean);
   if (!token || !tos.length) { console.log('OPS_NOTIFY_SKIP missing LINE env'); return; }
@@ -31,6 +32,7 @@ async function syncLead(o) {
     const r = await fetch(base + '/api/leads', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'order-sandbox', intent: 'kit_purchase', order_status: o.status || 'payment_pending',
         quote_id: o.ref || '', oc: o.oc || '', amount: o.amount == null ? null : Number(o.amount), currency: o.currency || 'TWD', product: o.desc || '',
+        name: o.company || '訂單客戶',   // 覆核 #2：主站轉送器 name 必填——補名稱避免訂單同步 400
         email: String(o.email || '').slice(0, 120) || 'unknown@orbit.tower',
         company: String(o.company || '').slice(0, 120), pain: (o.desc || '') + ' @ ' + (o.provider || ''),
         page: '/api/order', transcript: [{ r: 'system', c: 'ORDER ' + (o.ref || '') + ' OC=' + (o.oc || '') + ' mode=' + (o.mode || 'manual') }] }) });
@@ -156,15 +158,18 @@ module.exports = async function handler(req, res) {
     try {
       const rows = await sql`SELECT id, email, amount, currency, product, order_status, oc FROM leads WHERE quote_id = ${refR} AND oc = ${ocR} ORDER BY at DESC LIMIT 1`;
       if (!rows.length) return res.status(404).json({ ok: false, error: 'order not found' });
-      if (rows[0].order_status === 'reconciled') return res.status(409).json({ ok: false, error: 'already reconciled（防重複核銷）' });
-      await sql`UPDATE leads SET order_status = 'reconciled' WHERE id = ${rows[0].id}`;
+      /* 覆核 #9：原子防重複核銷（TOCTOU 修復）——條件寫入，0 列即已核銷回 409 */
+      const upd = await sql`UPDATE leads SET order_status = 'reconciled' WHERE id = ${rows[0].id} AND (order_status IS DISTINCT FROM 'reconciled') RETURNING id`;
+      if (!upd.length) return res.status(409).json({ ok: false, error: 'already reconciled（防重複核銷）' });
+      const byTxt = String(b.reconciled_by || 'ops').slice(0, 40);
+      /* 覆核 #1：SQL 字串連接必須用 Postgres 的 ||（原 JS + 拼接會生成 text + text 必然拋錯 → 核銷半完成） */
       await sql`INSERT INTO leads (kind, email, order_status, quote_id, oc, amount, currency, product, pain, page, transcript, at)
         VALUES ('order-reconciled', ${rows[0].email}, 'reconciled', ${refR}, ${ocR}, ${rows[0].amount}, ${rows[0].currency}, ${rows[0].product},
-                'transfer_ref=' + ${tr} + ' by=' + ${String(b.reconciled_by || 'ops').slice(0, 40)}, '/api/order?action=reconcile',
+                'transfer_ref=' || ${tr} || ' by=' || ${byTxt}, '/api/order?action=reconcile',
                 ${JSON.stringify([{ r: 'system', c: 'RECONCILE ' + refR + ' OC=' + ocR + ' ref=' + tr }])}::jsonb, ${new Date().toISOString()})`;
-      notifyOps('【核銷完成】訂單 ' + refR + ' OC=' + ocR + ' 金額 ' + (rows[0].currency || 'TWD') + ' ' + (rows[0].amount == null ? '—' : rows[0].amount) + '｜匯款憑據 ' + tr + '｜啟動履約');
+      await notifyOps('【核銷完成】訂單 ' + refR + ' OC=' + ocR + ' 金額 ' + (rows[0].currency || 'TWD') + ' ' + (rows[0].amount == null ? '—' : rows[0].amount) + '｜匯款憑據 ' + tr + '｜啟動履約');   // 覆核 #8：await（serverless 回應後凍結會丟 push）
       /* 客戶通知（Resend）：核銷成功 → 履約＋通知（第五節 17）。非 production 不外發（Mock/真實分離）。 */
-      if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') console.log('CUST_NOTIFY_MOCK reconcile ' + refR + ' → ' + String(rows[0].email).slice(0, 4) + '***');
+      if (process.env.VERCEL_ENV !== 'production') console.log('CUST_NOTIFY_MOCK reconcile ' + refR + ' → ' + String(rows[0].email).slice(0, 4) + '***');
       else if (process.env.RESEND_API_KEY && process.env.RESEND_FROM && rows[0].email) {
         try { await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json' },
           body: JSON.stringify({ from: process.env.RESEND_FROM, to: [rows[0].email],
@@ -172,7 +177,7 @@ module.exports = async function handler(req, res) {
             text: '您的訂單 ' + refR + '（對帳碼 OC ' + ocR + '）已完成入帳核對，款項確認收到。\n我們將依訂單內容啟動交付／履約，並另行通知進度。\n如有疑問請直接回覆本信或聯繫您的業務窗口。\n\n光曦星軌 tower.xingdeng.tw' }) }); }
         catch (e) { console.log('CUST_NOTIFY_FAIL ' + String(e.message || e).slice(0, 120)); }   // 通知失敗留紀錄；核銷本體已完成（不回滾交易事實）
       }
-      return res.status(200).json({ ok: true, order: refR, oc: ocR, order_status: 'reconciled', transfer_ref: tr, notified: true });
+      return res.status(200).json({ ok: true, order: refR, oc: ocR, order_status: 'reconciled', transfer_ref: tr, notified: 'attempted' });   // 覆核：通知為 best-effort，不得無條件 notified:true（Email 失敗留 CUST_NOTIFY_FAIL 紀錄）
     } catch (e) { console.log('RECONCILE_FAIL ' + String(e.message || e).slice(0, 160)); return res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 120) }); }
   }
 
@@ -214,10 +219,11 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, order: ref, provider: 'paypal', mode: 'sandbox', payUrl: p.payUrl });
     }
     const oc = makeOC();   // OC 由可信後端生成（ZD-REV-OC）：與訂單唯一對應、隨收單池持久保存
+    if (!(amount > 0)) return res.status(400).json({ ok: false, error: 'amount must be positive（金額需大於 0）' });   // 覆核 #5
     const payUrl = '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount + '&oc=' + oc;
     await syncLead({ ref, email: b.email, company: b.company, desc, amount, oc, provider: 'none', currency: 'TWD', status: 'payment_pending' });
     console.log('ORDER ' + JSON.stringify({ ref, oc, provider: 'manual-channel', amount, desc }));
-    notifyOps('【新訂單】' + ref + '\nOC 對帳碼：' + oc + '\n金額：TWD ' + amount + '\n項目：' + desc + '\n待付款 → 待核銷（請依銀行入帳後至後台登記核銷）');
+    await notifyOps('【新訂單】' + ref + '\nOC 對帳碼：' + oc + '\n金額：TWD ' + amount + '\n項目：' + desc + '\n待付款 → 待核銷（請依銀行入帳後至後台登記核銷）');   // 覆核 #8：await
     res.status(200).json({ ok: true, order: ref, oc, provider: 'none', mode: 'manual', payUrl,
       payment_channels: ['lot826', 'bktw060', 'payoneer'],   // 既定收款架構（永久鎖定）：樂天 826／台銀 BKTWTWTP060／Payoneer；帳戶資訊見 /payment-policy 與 checkout 頁
       order_status: 'payment_pending',

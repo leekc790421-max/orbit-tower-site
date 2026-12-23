@@ -188,7 +188,7 @@ module.exports = async function handler(req, res) {
       const ocTxt = lead.oc ? '\nOC 對帳碼：' + lead.oc : '';
       const amtTxt = lead.amount != null ? '\n金額：' + (lead.currency || 'TWD') + ' ' + lead.amount : '';
       const txt = '【新進收單】' + lead.kind + '｜站點 ' + lead.site + '\n狀態：' + (lead.order_status || 'received') + ocTxt + amtTxt + '\n來源頁：' + (lead.page || '—');
-      if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') console.log('LEAD_NOTIFY_MOCK ' + lead.kind);
+      if (process.env.VERCEL_ENV !== 'production') console.log('LEAD_NOTIFY_MOCK ' + lead.kind);   // 覆核 #7：未設 VERCEL_ENV 亦視為非 production
       else {
         const token = process.env.LINE_CHANNEL_TOKEN || process.env.LINE_CHANNEL_ACCESS_TOKEN || '';
         const tos = String(process.env.LINE_OPS_RECIPIENTS || '').split(',').map(s => s.trim()).filter(Boolean);

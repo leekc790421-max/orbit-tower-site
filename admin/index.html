@@ -163,6 +163,9 @@ let alerts=[
 ];
 /* ZD-INT-01：名單接真實收單池（GET /api/leads，secret 走 header 不落 URL）。
    未載入真實資料時，畫面一律明示「示範資料 DEMO」（第 10 項假資料清除／隔離規則）。 */
+/* 覆核 #3：後台渲染前 HTML 跳脫（收單池欄位可由外部表單寫入，未跳脫即 stored XSS）＋CSV 公式注入防護 */
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
+function csvSafe(v){v=String(v==null?'':v);return /^[=+\-@]/.test(v)?"'"+v:v}
 async function loadRealLeads(){
   var s=(document.getElementById('leadsSecret').value||'').trim();
   if(!s){logLine('warn','請先貼上 WEBHOOK_SECRET（僅存本機 sessionStorage，不會上傳）。');return}
@@ -215,8 +218,8 @@ function renderLeads(){
   if(REAL_LEADS){let rows=REAL_LEADS.map(function(l){let em=String(l.email||'');let mask=em?em.slice(0,2)+'***'+(em.split('@')[1]?'@'+em.split('@')[1]:''):'—';
     let st=l.order_status==='reconciled'?'已核銷':(l.order_status?'待核銷':'名單');
     let amt=l.amount!=null?((l.currency||'TWD')+' '+l.amount):'';
-    let ocTxt=l.oc?'<span style="font-family:monospace;letter-spacing:.08em;color:#2563EB">'+l.oc+'</span>':'';
-    return {t:String(l.at||'').replace('T',' ').slice(0,16),src:l.site||l.kind||'—',name:mask,intent:(l.product||l.kind||'—')+(amt?'｜'+amt:''),status:st,next:(l.order_status==='reconciled'?'履約已啟動':ocTxt||'依 OC 對帳後核銷')};
+    let ocTxt=l.oc?'<span style="font-family:monospace;letter-spacing:.08em;color:#2563EB">'+esc(l.oc)+'</span>':'';
+    return {t:String(l.at||'').replace('T',' ').slice(0,16),src:esc(l.site||l.kind||'—'),name:esc(mask),intent:esc((l.product||l.kind||'—')+(amt?'｜'+amt:'')),status:st,next:(l.order_status==='reconciled'?'履約已啟動':ocTxt||'依 OC 對帳後核銷')};
   });
    let q=(document.getElementById('leadSearch').value||'').toLowerCase();let f=document.getElementById('leadFilter').value;
    let shown=rows.filter(r=>(f==='all'||r.status===f)&&(r.src.toLowerCase().includes(q)||r.intent.toLowerCase().includes(q)||r.name.toLowerCase().includes(q)));
@@ -235,7 +238,7 @@ function testOne(i){let d=domains[i];let t0=performance.now();fetch(d.url,{mode:
 function testAll(){domains.forEach((d,i)=>setTimeout(()=>testOne(i),i*300));}
 function exportCSV(){let rows,head;
   if(REAL_LEADS){head=['時間','kind','站點','客人(遮罩)','訂單編號','OC','狀態','金額','幣別'];
-    rows=REAL_LEADS.map(l=>[l.at,l.kind,l.site,String(l.email||'').replace(/^(..).*(@.*)$/,'$1***$2'),l.quote_id||'',l.oc||'',l.order_status||'名單',l.amount==null?'':l.amount,l.currency||'']);}
+    rows=REAL_LEADS.map(l=>[l.at,l.kind,l.site,String(l.email||'').replace(/^(..).*(@.*)$/,'$1***$2'),l.quote_id||'',l.oc||'',l.order_status||'名單',l.amount==null?'':l.amount,l.currency||''].map(csvSafe));}
   else{head=['時間','來源','客人','意圖','狀態','下一步'];rows=leads.map(l=>[l.t,l.src+' [DEMO]',l.name,l.intent,l.status,l.next]);}
   let csv='\ufeff'+[head,...rows].map(r=>r.join(',')).join('\n');let blob=new Blob([csv],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='snt-leads.csv';a.click();logLine('info','名單 CSV 已匯出（本機下載'+(REAL_LEADS?'·真實收單池':'·示範資料')+'）');}
 renderKPIs();renderAI();renderDomains();renderLeads();renderAlerts();logLine('info','SNT v7.3 戰情室已啟動 · 示範資料模式（連接真實收單池：名單區貼上 WEBHOOK_SECRET 後按「載入真實收單池」）');
