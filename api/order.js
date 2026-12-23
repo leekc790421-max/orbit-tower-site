@@ -2,7 +2,8 @@
    ① 沙箱模式（預設）：STRIPE_SECRET_KEY=sk_test_→Stripe 測試收單；PAYPAL_CLIENT_ID→sandbox 端點；無鑰→本地模擬單。
    ② 正式版（雙重開關）：只有「env PAYMENT_MODE=live」且「金鑰為 live 格式」同時成立才走正式扣款；缺一律拒絕，防止誤收真錢。
    ③ GET /api/order → 金流模式探測（給 /checkout 頁顯示＋ops 監控，不洩任何金鑰字串）。
-   對公分帳（人工匯款）：樂天國際銀行 826・臺銀松山 BKTWTWTP060・Payoneer 直連——於 /legal 與 /checkout 明示，屬「預留啟用」通道，正式以業務核可報價單為準。 */
+   對公分帳（人工匯款）：樂天國際銀行 826・臺銀松山 BKTWTWTP060・Payoneer 直連——於 /legal 與 /checkout 明示，屬「預留啟用」通道，正式以業務核可報價單為準。
+   ZD-QC-03 P0（金額權威化）：應收金額一律由後端核定價目錄重算（T1 7,800／T2 13,900／T3 24,800＋5% 稅・TWD）；前端 amount 僅作一致性驗證，不一致即 409 拒單，未知方案 422。 */
 
 function orderId() { return 'ORD-' + String(Date.now()).slice(-6) + '-' + Math.random().toString(36).slice(2, 5).toUpperCase(); }
 
@@ -13,6 +14,30 @@ function ocCheck(core) { let s = 0; for (let i = 0; i < core.length; i++) s = (s
 function makeOC() { const b = require('crypto').randomBytes(12); let core = ''; for (let i = 0; i < 6; i++) core += OC_ALPHABET[b[i] % OC_ALPHABET.length]; if (new Set(core).size < 3) return makeOC(); return core + ocCheck(core); }
 /* 覆核 #11：regex 收斂為與字母表完全一致（原 [A-HJ-NP-Z2-9] 誤排 K 而漏排 L——字母表含 K、不含 L） */
 function ocValid(oc) { const t = String(oc || '').toUpperCase().trim(); if (!/^[A-HJ-KM-NP-Z2-9]{8}$/.test(t)) return false; return ocCheck(t.slice(0, 6)) === t.slice(6); }
+
+/* ===== ZD-QC-03 P0 修復：訂單金額權威化（server-side authoritative pricing）=====
+   依據：董事長核價令 ZD-QC-03 — 應收金額一律由可信後端定價資料計算，不得信任前端提交的 amount。
+   核定價（不得修改，governance/CHANGELOG.md 2026-11-11 Founder Approved Pricing）：
+   T1 NT$7,800／T2 NT$13,900／T3 NT$24,800（一次性買斷）。
+   R 線沿用 /api/quote.js 既有核定價（本輪零調整）：R1 3,500／R2 9,800／R3 300,000。
+   稅額：台灣營業稅 5%（與 /api/quote.js 同口徑 round(subtotal×0.05)）；訂單應收＝含稅 grand；幣別僅 TWD。 */
+const ORDER_CATALOG = {
+  T1: { price: 7800,   name: 'SNT 一鍵架網懶人包・T1 個人版 Starter' },
+  T2: { price: 13900,  name: 'SNT 一鍵架網懶人包・T2 店家版 Business' },
+  T3: { price: 24800,  name: 'SNT 一鍵架網懶人包・T3 企業版 Flagship' },
+  R1: { price: 3500,   name: '光曦星軌 訂閱・R1 數位接待員 Starter' },
+  R2: { price: 9800,   name: '光曦星軌 訂閱・R2 AI 行銷團隊 Pro' },
+  R3: { price: 300000, name: '光曦星軌 訂閱・R3 雲端 AI 辦公室 Enterprise' },
+};
+const ORDER_TAX_RATE = 0.05;   // 台灣營業稅 5%
+function authoritativePrice(itemKey, qty) {
+  const it = ORDER_CATALOG[String(itemKey || '').toUpperCase()];
+  if (!it) return null;
+  const q = Math.min(9, Math.max(1, parseInt(qty, 10) || 1));   // 數量夾制與 /api/quote.js 同口徑
+  const subtotal = it.price * q;
+  const tax = Math.round(subtotal * ORDER_TAX_RATE);
+  return { item: String(itemKey).toUpperCase(), qty: q, unitPrice: it.price, subtotal, tax, grand: subtotal + tax, currency: 'TWD', product: it.name };
+}
 
 /* 訂單事件通知：人工通道的觸發訊號（管理員 LINE）。Mock/真實分離：非 production（含未設 VERCEL_ENV 的非常規環境）一律 log-only（覆核 #7）。 */
 async function notifyOps(text) {
@@ -35,7 +60,7 @@ async function syncLead(o) {
         name: o.company || '訂單客戶',   // 覆核 #2：主站轉送器 name 必填——補名稱避免訂單同步 400
         email: String(o.email || '').slice(0, 120) || 'unknown@orbit.tower',
         company: String(o.company || '').slice(0, 120), pain: (o.desc || '') + ' @ ' + (o.provider || ''),
-        page: '/api/order', transcript: [{ r: 'system', c: 'ORDER ' + (o.ref || '') + ' OC=' + (o.oc || '') + ' mode=' + (o.mode || 'manual') }] }) });
+        page: '/api/order', transcript: [{ r: 'system', c: 'ORDER ' + (o.ref || '') + ' OC=' + (o.oc || '') + (o.quoteRef ? ' quoteRef=' + o.quoteRef : '') + ' mode=' + (o.mode || 'manual') }] }) });
     const j = await r.json().catch(() => ({}));
     if (!j || j.persisted !== true) console.log('ORDER_LEAD_NOT_PERSISTED http=' + r.status);   // ZD-INT：同步失敗必留可追蹤紀錄（不回傳假成功）
     return j;
@@ -198,6 +223,19 @@ module.exports = async function handler(req, res) {
   const paypalCid = process.env.PAYPAL_CLIENT_ID || '';
   const paypalSecret = process.env.PAYPAL_CLIENT_SECRET || '';
 
+  /* ZD-QC-03 P0（指令二之1-4）：方案/數量/稅額/幣別/金額一律後端權威計算與驗證——
+     ① item 必須存在後端目錄 ② 應收金額由後端重算（單價×數量＋5% 營業稅）
+     ③ 前端 amount 僅作一致性驗證，不一致即 409 拒單（防竄改）④ 幣別僅收 TWD。
+     折扣：本端點無折扣機制，任何參數都不會改變核定價（議價走報價單＋OC 人工對帳）。 */
+  const priced = authoritativePrice(b.item, b.qty);
+  if (!priced) return res.status(422).json({ ok: false, error: 'unknown-item（方案須為 ' + Object.keys(ORDER_CATALOG).join('/') + '；客製或折扣需求請走報價單＋OC 人工對帳，本端點不收議價金額）' });
+  const cur = String(b.currency || 'TWD').toUpperCase();
+  if (cur !== 'TWD') return res.status(409).json({ ok: false, error: 'currency-not-supported（訂單幣別僅收 TWD）' });
+  if (b.amount != null && !(Math.abs(Number(b.amount) - priced.grand) < 0.01)) return res.status(409).json({ ok: false, error: 'amount-tampered（金額與後端核定價不符，拒收）', expected_amount: priced.grand, currency: 'TWD' });
+  const amount = priced.grand;
+  const desc = priced.product + (priced.qty > 1 ? ' ×' + priced.qty : '');
+  const quoteRef = String(b.ref || '').slice(0, 40);   // 報價單號（QT-…）或 OC 參照：保留與訂單金額的可追溯關聯（指令二之5）
+
   const wantLive = process.env.PAYMENT_MODE === 'live';
   if ((stripeKey.startsWith('sk_live_') || paypalCid.startsWith('LIVE_')) && !wantLive)
     return res.status(409).json({ ok: false, error: 'SAFETY_GUARD: 偵測到 live 金鑰但未開啟正式開關——為防誤收真錢，沙箱模式拒用 live 鑰（需 env PAYMENT_MODE=live＋sk_live_ 雙重確認）。' });
@@ -206,28 +244,30 @@ module.exports = async function handler(req, res) {
     const refL = orderId();
     try {
       let s;
-      if (stripeKey.startsWith('sk_live_')) s = await stripeSandbox(stripeKey, { ...b, ref: refL });
-      else s = await paypalLive(paypalCid, paypalSecret, { ...b, ref: refL });
-      await syncLead({ ref: refL, email: b.email, company: b.company, desc: String(b.desc || '光曦星軌 方案'), amount: Number(b.amount || 0), provider: (stripeKey.startsWith('sk_live_') ? 'stripe' : 'paypal') + '-live', status: 'payment_session_created' });
-      console.log('ORDER ' + JSON.stringify({ ref: refL, mode: 'live', amount: Number(b.amount || 0) }));
+      if (stripeKey.startsWith('sk_live_')) s = await stripeSandbox(stripeKey, { ...b, ref: refL, amount, desc, qty: priced.qty });
+      else s = await paypalLive(paypalCid, paypalSecret, { ...b, ref: refL, amount, desc, qty: priced.qty });
+      const syncL = await syncLead({ ref: refL, email: b.email, company: b.company, desc, amount, quoteRef, provider: (stripeKey.startsWith('sk_live_') ? 'stripe' : 'paypal') + '-live', status: 'payment_session_created' });
+      if (!syncL || syncL.persisted !== true) return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立；付款連結未回傳、未收任何款項）' });   // ZD-QC-03 P0：持久化失敗不得回成功
+      console.log('ORDER ' + JSON.stringify({ ref: refL, mode: 'live', amount }));
       return res.status(200).json({ ok: true, order: refL, provider: stripeKey.startsWith('sk_live_') ? 'stripe' : 'paypal', mode: 'live', payUrl: s.payUrl });
     } catch (e) { return res.status(502).json({ ok: false, mode: 'live', error: String(e.message || e).slice(0, 160) }); }
   }
 
-  const amount = Number(b.amount || 0);
-  const desc = String(b.desc || '光曦星軌 方案');
+  /* ZD-QC-03 P0：amount/desc 已由後端核定價重算（上方驗證區），不再取用前端值 */
   const ref = orderId();
 
   try {
     if (stripeKey.startsWith('sk_test_')) {
-      const s = await stripeSandbox(stripeKey, { ...b, ref });
-      await syncLead({ ref, email: b.email, company: b.company, desc, amount, provider: 'stripe-sandbox', status: 'payment_session_created' });
+      const s = await stripeSandbox(stripeKey, { ...b, ref, amount, desc, qty: priced.qty });
+      const sync = await syncLead({ ref, email: b.email, company: b.company, desc, amount, quoteRef, provider: 'stripe-sandbox', status: 'payment_session_created' });
+      if (!sync || sync.persisted !== true) return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立；付款連結未回傳、未收任何款項）' });   // ZD-QC-03 P0：持久化失敗不得回成功
       console.log('ORDER ' + JSON.stringify({ ref, provider: 'stripe-sandbox', session: s.sessionId, amount, desc }));
       return res.status(200).json({ ok: true, order: ref, provider: 'stripe', mode: 'sandbox', payUrl: s.payUrl });
     }
     if (paypalCid) {
-      const p = await paypalSandbox(paypalCid, paypalSecret, { ...b, ref });
-      await syncLead({ ref, email: b.email, company: b.company, desc, amount, provider: 'paypal-sandbox', status: 'payment_session_created' });
+      const p = await paypalSandbox(paypalCid, paypalSecret, { ...b, ref, amount, desc, qty: priced.qty });
+      const sync = await syncLead({ ref, email: b.email, company: b.company, desc, amount, quoteRef, provider: 'paypal-sandbox', status: 'payment_session_created' });
+      if (!sync || sync.persisted !== true) return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立；付款連結未回傳、未收任何款項）' });   // ZD-QC-03 P0：持久化失敗不得回成功
       console.log('ORDER ' + JSON.stringify({ ref, provider: 'paypal-sandbox', order: p.sessionId, amount, desc }));
       return res.status(200).json({ ok: true, order: ref, provider: 'paypal', mode: 'sandbox', payUrl: p.payUrl });
     }
@@ -236,12 +276,24 @@ module.exports = async function handler(req, res) {
        本修復：發行時 SELECT 檢查，撞碼即重生成（最多 6 次）；不改 Schema、不擋建單——
        DB 不可用時維持原行為；終點防重複（UNIQUE 約束）屬 Schema 變更，待業主授權另行處理。 */
     const sqlD = (() => { const NURL = process.env.NEON_CONNECTION_STRING || ''; if (!NURL) return null; try { return require('@neondatabase/serverless').neon(NURL); } catch { return null; } })();
+    /* ZD-QC-03 P0（指令二之7）：重複提交防護——同一報價單號或同 email＋金額 15 分鐘內已建單 →
+       409 並回既有訂單，不產生第二張單／第二組 OC（異常訂單即漏帳風險源）。
+       查重查詢異常時留 ORDER_DUPCHECK_SKIP 紀錄不擋建單（由 /api/leads IP 限流與人工對帳兜底）。 */
+    if (sqlD) {
+      try {
+        let dup = null;
+        if (quoteRef) { const d1 = await sqlD`SELECT quote_id, oc FROM leads WHERE kind = 'order-sandbox' AND transcript->0->>'c' LIKE ${'%quoteRef=' + quoteRef + '%'} ORDER BY at DESC LIMIT 1`; if (d1.length) dup = d1[0]; }
+        if (!dup && typeof b.email === 'string' && b.email.includes('@')) { const d2 = await sqlD`SELECT quote_id, oc FROM leads WHERE kind = 'order-sandbox' AND email = ${b.email} AND amount = ${amount} AND at > now() - interval '15 minutes' ORDER BY at DESC LIMIT 1`; if (d2.length) dup = d2[0]; }
+        if (dup) return res.status(409).json({ ok: false, error: 'duplicate-submission（此報價已建立訂單，不重複開單）', existing_order: dup.quote_id, oc: dup.oc, quote_ref: quoteRef,
+          note: '同一訂單只會有一組 OC 對帳碼；請以既有訂單號與 OC 匯款即可，勿重複匯款。' });
+      } catch (e) { console.log('ORDER_DUPCHECK_SKIP ' + String(e.message || e).slice(0, 80)); }
+    }
     const oc = await ocDedupe(makeOC(), sqlD, 6);   // OC 由可信後端生成（ZD-REV-OC）：與訂單唯一對應、隨收單池持久保存
     if (!(amount > 0)) return res.status(400).json({ ok: false, error: 'amount must be positive（金額需大於 0）' });   // 覆核 #5
     const payUrl = '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount + '&oc=' + oc;
     /* 董事長覆核令 ①-3（本輪 QC 新發現）：訂單持久化失敗不得回 200＋發 OC——
        否則客戶會拿到一張後台無紀錄、無法核銷的 OC 並可能據此匯款（寧可失敗重試，不可漏單假成功）。 */
-    const sync = await syncLead({ ref, email: b.email, company: b.company, desc, amount, oc, provider: 'none', currency: 'TWD', status: 'payment_pending' });
+    const sync = await syncLead({ ref, email: b.email, company: b.company, desc, amount, oc, quoteRef, provider: 'none', currency: 'TWD', status: 'payment_pending' });
     if (!sync || sync.persisted !== true) {
       console.log('ORDER_NOT_PERSISTED ' + JSON.stringify({ ref, oc, backend: (sync && sync.backend) || 'none' }));
       return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立）',
@@ -249,7 +301,7 @@ module.exports = async function handler(req, res) {
     }
     console.log('ORDER ' + JSON.stringify({ ref, oc, provider: 'manual-channel', amount, desc }));
     await notifyOps('【新訂單】' + ref + '\nOC 對帳碼：' + oc + '\n金額：TWD ' + amount + '\n項目：' + desc + '\n待付款 → 待核銷（請依銀行入帳後至後台登記核銷）');   // 覆核 #8：await
-    res.status(200).json({ ok: true, order: ref, oc, provider: 'none', mode: 'manual', payUrl,
+    res.status(200).json({ ok: true, order: ref, oc, quote_ref: quoteRef, provider: 'none', mode: 'manual', payUrl,
       payment_channels: ['lot826', 'bktw060', 'payoneer'],   // 既定收款架構（永久鎖定）：樂天 826／台銀 BKTWTWTP060／Payoneer；帳戶資訊見 /payment-policy 與 checkout 頁
       order_status: 'payment_pending',
       hint: '人工匯款通道：匯款時請於銀行備註 OC 對帳碼；入帳核對完成後訂單才會標記已收款。' });
