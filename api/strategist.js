@@ -15,9 +15,9 @@ const SYSTEM = `你是「光曦星閣・光曦星軌」的 AI 數位總部行銷
 
 /* SWOT 產出後的明確導流（三條、由輕到重）；連結採絕對網址：
    前端 chat-widget 以 textContent 渲染，不自動 linkify，相對路徑會變成不可點的死字。 */
-const NEXT_STEPS = '📊 你的 SWOT 已生成。下一步：\n① 免費：做網站五維診斷 → https://xingdeng.tw/diagnose\n② $3,000 起：30 分鐘上線懶人包 → https://xingdeng.tw/kits\n③ 預約 15 分鐘免費諮詢 → https://xingdeng.tw/contact';
+const NEXT_STEPS = '📊 你的 SWOT 已生成。下一步：\n① 免費：做網站五維診斷 → https://xingdeng.tw/diagnose\n② $7,800 起：30 分鐘上線懶人包 → https://xingdeng.tw/kits\n③ 預約 15 分鐘免費諮詢 → https://xingdeng.tw/contact';
 const CTAS = {
-  kits: '預算在萬元級：SNT 一鍵架網懶人包（個人 $3,000／店家 $6,600／企業 $13,900）30 分鐘上線——https://xingdeng.tw/kits',
+  kits: '預算在萬元級：SNT 一鍵架網懶人包（個人 $7,800／店家 $13,900／企業 $24,800）30 分鐘上線——https://xingdeng.tw/kits',
   hq: '想要的不只是網站：預約 30 分鐘，進駐會接待人的 3D 數位總部——https://orbit.xingdeng.tw',
 };
 const INDUSTRY_KEYS = {餐飲:['咖啡','餐饮','餐廳','吃到飽','飲料','火鍋','烘焙','餐飲','外食','外帶','速食','開店','加盟','客源'],美容:['医美','診所','皮膚','美學','髮廊','美甲','眼鏡'],軟體:['saas','軟體','app','平台','系統','科技'],房地產:['房產','建案','不動產','仲介','預售','土地'],製造:['工廠','製造','工具機','零組件','外銷','b2b'],電商:['网店','購物','賣場','網購','pinterest','shopee','momo'],顧問:['顧問','会計','会计','法律','企管','補助款'],醫療:['診所','醫療','復健','牙醫','健檢'],教育:['教學','才藝','線上課','留學','教育']
