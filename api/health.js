@@ -403,7 +403,7 @@ module.exports = async function handler(req, res) {
       supabase: env('SUPABASE_URL') && env('SUPABASE_SERVICE_ROLE_KEY'),
       stripe: env('STRIPE_SECRET_KEY'),
       paypal: env('PAYPAL_CLIENT_ID'),
-      smtp: process.env.RESEND_API_KEY || process.env.SMTP_HOST || false
+      smtp: env('RESEND_API_KEY') || env('SMTP_HOST')  // ZD-P0-SEC-01：狀態欄位只回 boolean，不得回傳金鑰原值（與上方 services 各欄位同一模式）
     },
     routes: ['/','/3d','/kits','/pricing','/reports','/diagnose','/contact','/checkout','/ops','/articles/a01','/api/health?mode=ceo-check']
   });
