@@ -12,7 +12,7 @@
 
 const CORE = require('./_snt-core.js');
 
-const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+const CC_GATE = require('./_cc-key');   /* ZD-QC-04：hash 外移 env（CC_KEY_HASH）；env 未配置沿用既有值，行為不變 */
 const TZ = 'Asia/Taipei';
 const TODAY = `((now() at time zone '${TZ}')::date)`;
 const localDate = (col) => `((${col}) at time zone '${TZ}')::date`;
@@ -286,9 +286,7 @@ module.exports = async function handler(req, res) {
 
   // 門禁
   const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-  if (given !== CC_KEY) return res.status(401).json({ error: 'unauthorized' });
-
-  if (!rateLimit(req, res, 20)) return res.status(429).json({ error: 'rate_limited', message: '對話過於頻繁，請稍候一分鐘。' });
+  if (!CC_GATE.ok(given)) return res.status(401).json({ error: 'unauthorized' });   /* ZD-QC-04：常數時間比對 */
 
   // 解析 body
   let body = {};

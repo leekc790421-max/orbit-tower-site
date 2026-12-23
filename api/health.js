@@ -212,7 +212,7 @@ module.exports = async function handler(req, res) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     if (req.method === 'OPTIONS') return res.status(204).end();
     // 門禁：前端以 SHA-256(密碼) 作為通行鍵；未帶或不符一律 401，不外洩任何營運數據。
-    const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+    const CC_GATE = require('./_cc-key');   /* ZD-QC-04：hash 外移 env（CC_KEY_HASH）；env 未配置沿用既有值，行為不變 */
     const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
 
     // 濫用防護：每 IP 每分鐘上限（暖實例記憶體計數，冷啟動歸零；僅為第一層減壓）
@@ -234,7 +234,7 @@ module.exports = async function handler(req, res) {
       return res.status(429).json({ schema: 'snt-cc-v1', error: 'rate_limited' });
     }
 
-    if (given !== CC_KEY) {
+    if (!CC_GATE.ok(given)) {   /* ZD-QC-04：常數時間比對 */
       res.setHeader('Cache-Control', 'no-store');
       return res.status(401).json({ schema: 'snt-cc-v1', error: 'unauthorized', hint: 'X-CC-Key required' });
     }
@@ -271,9 +271,9 @@ module.exports = async function handler(req, res) {
     try {
       const CORE = require('./_snt-core.js');
       const inf = CORE.clampInflation(req.query.inflation);
-      const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+      const CC_GATE = require('./_cc-key');   /* ZD-QC-04：同上，env 優先＋timing-safe */
       const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-      const isAdmin = !!given && given === CC_KEY;
+      const isAdmin = !!given && CC_GATE.ok(given);
 
       const out = {
         ok: true,

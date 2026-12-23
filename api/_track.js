@@ -5,7 +5,7 @@
 */
 'use strict';
 
-const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+const CC_GATE = require('./_cc-key');   /* ZD-QC-04：hash 外移 env（CC_KEY_HASH）；env 未配置沿用既有值，行為不變 */
 const NURL = process.env.NEON_CONNECTION_STRING || process.env.DATABASE_URL || '';
 
 let _sql = null;
@@ -79,7 +79,7 @@ module.exports = async function handler(req, res) {
   /* ---------- 讀取彙總（管理端） ---------- */
   if (req.method === 'GET') {
     const key = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-    if (key !== CC_KEY) return res.status(401).json({ ok: false, error: 'unauthorized' });
+    if (!CC_GATE.ok(key)) return res.status(401).json({ ok: false, error: 'unauthorized' });   /* ZD-QC-04：常數時間比對 */
 
     const days = Math.min(90, Math.max(1, Number(new URL(req.url, 'http://x').searchParams.get('days')) || 7));
     const sql = neon();

@@ -23,11 +23,12 @@
 
 const CORE = require('./_snt-core.js');
 
-const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866'; // SHA-256(700045Kc)
+/* ZD-QC-04：hash 外移 env（CC_KEY_HASH），env 未配置沿用既有值；通行碼明文不得出現於源碼注釋 */
+const CC_GATE = require('./_cc-key');
 
 function isAdmin(req) {
   const k = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-  return !!k && k === CC_KEY;
+  return !!k && CC_GATE.ok(k);
 }
 
 function readBody(req) {

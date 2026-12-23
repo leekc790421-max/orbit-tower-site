@@ -108,6 +108,19 @@ async function paypalLive(clientId, clientSecret, b) {
   return { payUrl: link.href, sessionId: o.id };
 }
 
+/* ZD-QC-05：發行端 OC 去重——撞碼即重生成；sqlC 不可用或查詢異常＝跳過檢查（不擋建單、不回假失敗） */
+async function ocDedupe(first, sqlC, tries) {
+  let oc = String(first || '');
+  const n = Math.max(1, Number(tries) || 6);
+  for (let i = 0; i < n && sqlC; i++) {
+    try { const hit = await sqlC`SELECT 1 FROM leads WHERE oc = ${oc} LIMIT 1`; if (!hit.length) break; }
+    catch (e) { console.log('OC_DEDUP_SKIP ' + String(e.message || e).slice(0, 80)); break; }
+    console.log('OC_COLLISION_REGENERATE attempt=' + (i + 1));
+    oc = makeOC();
+  }
+  return oc;
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'content-type');
@@ -218,7 +231,12 @@ module.exports = async function handler(req, res) {
       console.log('ORDER ' + JSON.stringify({ ref, provider: 'paypal-sandbox', order: p.sessionId, amount, desc }));
       return res.status(200).json({ ok: true, order: ref, provider: 'paypal', mode: 'sandbox', payUrl: p.payUrl });
     }
-    const oc = makeOC();   // OC 由可信後端生成（ZD-REV-OC）：與訂單唯一對應、隨收單池持久保存
+    /* ZD-QC-05（最終完成令六-3）：OC 唯一性——發行端查庫避讓。
+       既有機制：31 字元表去混淆＋校驗碼＋核銷雙因子（quote_id+oc）；唯一性原本僅統計性，不得宣稱絕對唯一。
+       本修復：發行時 SELECT 檢查，撞碼即重生成（最多 6 次）；不改 Schema、不擋建單——
+       DB 不可用時維持原行為；終點防重複（UNIQUE 約束）屬 Schema 變更，待業主授權另行處理。 */
+    const sqlD = (() => { const NURL = process.env.NEON_CONNECTION_STRING || ''; if (!NURL) return null; try { return require('@neondatabase/serverless').neon(NURL); } catch { return null; } })();
+    const oc = await ocDedupe(makeOC(), sqlD, 6);   // OC 由可信後端生成（ZD-REV-OC）：與訂單唯一對應、隨收單池持久保存
     if (!(amount > 0)) return res.status(400).json({ ok: false, error: 'amount must be positive（金額需大於 0）' });   // 覆核 #5
     const payUrl = '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount + '&oc=' + oc;
     /* 董事長覆核令 ①-3（本輪 QC 新發現）：訂單持久化失敗不得回 200＋發 OC——
@@ -242,3 +260,4 @@ module.exports = async function handler(req, res) {
       note: '訂單建立失敗（未收任何款項）。報價單仍有效，請稍後重試或改用人工報價。' });
   }
 };
+module.exports._oc_dedupe = ocDedupe;   // 行為級測試掛點（自檢用；不影響 handler 契約）

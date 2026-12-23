@@ -12,7 +12,7 @@
 
 const crypto = require('crypto');
 
-const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+const CC_GATE = require('./_cc-key');   /* ZD-QC-04：hash 外移 env（CC_KEY_HASH）；env 未配置沿用既有值，行為不變 */
 
 const SITES = [
   { id: 'decoration', host: 'decoration.xingdeng.tw', name: '光曜星閣・木作統包' },
@@ -64,7 +64,7 @@ module.exports = async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
 
   const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-  if (given !== CC_KEY) return res.status(401).json({ error: 'unauthorized' });
+  if (!CC_GATE.ok(given)) return res.status(401).json({ error: 'unauthorized' });   /* ZD-QC-04：常數時間比對 */
   if (!rateLimit(req, res, 10)) return res.status(429).json({ error: 'rate_limited', message: '廣播過於頻繁，請稍候一分鐘。' });
 
   let body = {};
