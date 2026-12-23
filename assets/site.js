@@ -98,6 +98,7 @@
           contact_channel: 'form', consent: xdConsent })
       }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok && j && j.ok !== false, j: j }; }); })
         .then(function (res) {
+          if (!res.ok) { track('lead_' + data.type); mailFallback(); return; }  // 上游 503/失敗 → 走本機留存＋郵件備援，不假裝送達
           track('lead_' + data.type + '_sent');
           f.innerHTML = '<div style="padding:10px 2px"><b style="color:#059669;font-size:17px">✓ 名單已送達後端收單池</b><p class="muted" style="margin:8px 0 0;font-size:14.5px">業務與 AI 顧問將於 24 小時內回覆 ' +
             (f.querySelector('[name="email"]') ? f.querySelector('[name="email"]').value : '您的信箱') +

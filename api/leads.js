@@ -55,16 +55,23 @@ module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'content-type');
   res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
   if (req.method === 'OPTIONS') return res.status(204).end();
-  // 名單查看端（老闆不用開 Neon 控制台）：GET /api/leads?k=<WEBHOOK_SECRET>&n=25
+  // 名單查看端（老闆不用開 Neon 控制台）：GET /api/leads，secret 走 header（ZD-P1-02：secret 不得出現在 URL，避免被代理/日誌留存）
+  // 用法：curl -H "x-webhook-secret: <WEBHOOK_SECRET>" "https://tower.xingdeng.tw/api/leads?n=25"（或 Authorization: Bearer <secret>）
   if (req.method === 'GET') {
-    if (!process.env.WEBHOOK_SECRET || new URL(req.url, 'http://x').searchParams.get('k') !== process.env.WEBHOOK_SECRET) return res.status(401).json({ error: 'bad k' });
+    res.setHeader('Cache-Control', 'no-store');  // ZD-P1-02：名單回應不得被任何快取保存
+    const provided = String((req.headers && req.headers['x-webhook-secret']) || '').trim()
+      || String((req.headers && req.headers.authorization) || '').replace(/^Bearer\s+/i, '').trim();
+    const secret = String(process.env.WEBHOOK_SECRET || '');
+    let diff = 1;  // 預設不符；長度一致才進逐字元 timing-safe 比對
+    if (secret && provided && provided.length === secret.length) { diff = 0; for (let i = 0; i < secret.length; i++) diff |= secret.charCodeAt(i) ^ provided.charCodeAt(i); }
+    if (diff !== 0) return res.status(401).json({ error: 'bad or missing x-webhook-secret header（URL query 傳 secret 已停用）' });
     const n = Math.min(Number(new URL(req.url, 'http://x').searchParams.get('n') || 25), 100);
-    const sql = neon(); if (!sql) return res.status(200).json({ ok: true, note: '驅動/DB 未就緒', backend: NURL ? 'no-driver' : 'no-env' });
+    const sql = neon(); if (!sql) return res.status(503).json({ ok: false, note: '驅動/DB 未就緒', backend: NURL ? 'no-driver' : 'no-env' });
     try {
       const rows = await sql`SELECT id, kind, email, name, company, funnel_tier, funnel_score, nurture_seq, nurture_step, order_status, amount, currency, product, at FROM leads ORDER BY at DESC LIMIT ${n}`;
       const agg = await sql`SELECT funnel_tier, count(*)::int AS n FROM leads WHERE at > now() - interval '7 days' GROUP BY funnel_tier`;
       return res.status(200).json({ ok: true, leads: rows, week_tier_counts: agg });
-    } catch (e) { return res.status(200).json({ ok: false, error: String(e.message || e).slice(0, 120) }); }
+    } catch (e) { return res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 120) }); }
   }
   // 簡單限流（每 IP 10 分鐘 20 單，防機器人灌水名單）
   // DB 原子限流（每 IP 10 分鐘 20 單）。原本的 globalThis.__lrl 在 Serverless
@@ -137,10 +144,25 @@ module.exports = async function handler(req, res) {
     lead.funnel_tier = lead.funnel_score >= 70 ? 'hot' : lead.funnel_score >= 40 ? 'warm' : 'cold';
   } catch (e) { lead.funnel_score = null; }
 
-  console.log('LEAD ' + JSON.stringify(lead));
-  if (process.env.LEAD_PUSH_URL) { try { await fetch(process.env.LEAD_PUSH_URL, { method: 'POST', signal: AbortSignal.timeout(3000), headers: { 'content-type': 'application/json', 'x-orbit-token': process.env.LEAD_PUSH_TOKEN || '' }, body: JSON.stringify(lead) }).then(r => { if (!r.ok) console.log('LEAD_PUSH_HTTP ' + r.status); }); } catch (e) { console.log('LEAD_PUSH_FAIL ' + String(e.message).slice(0, 60)); } }                       // 日誌池永遠保留（降級＝不丟單）
+  /* ZD-P0-02 修復（R2）：runtime log 僅記 allowlist——非識別性欄位＋隨機 correlation ID。
+     email/姓名/電話/訊息/transcript/IP/secret/request body 及其雜湊一律不進 log（topic 亦為用戶內容，僅入 DB）。
+     完整 lead 內容只走兩條受控路徑：① DB 持久化 ② 業主自有的 LEAD_PUSH_URL 推送（非 log；傳輸/保存/刪除規則由 owner 管理——見交接包 owner 行動項）。 */
+  const cid = require('crypto').randomUUID();
+  console.log('LEAD ' + JSON.stringify({
+    cid, kind: lead.kind, site: lead.site, source: lead.source, page: lead.page, intent: lead.intent,
+    order_status: lead.order_status, quote_id: lead.quote_id, r: lead.r,
+    utm_source: lead.utm_source, utm_medium: lead.utm_medium, utm_campaign: lead.utm_campaign,
+    utm_content: lead.utm_content, cta: lead.cta, offer: lead.offer, contact_channel: lead.contact_channel,
+    consent: lead.consent,
+    msg_len: String(lead.message || '').length,
+    transcript_turns: Array.isArray(lead.transcript) ? lead.transcript.length : 0,
+    funnel_score: lead.funnel_score, funnel_tier: lead.funnel_tier, at: lead.at
+  }));
+  if (process.env.LEAD_PUSH_URL) { try { await fetch(process.env.LEAD_PUSH_URL, { method: 'POST', signal: AbortSignal.timeout(3000), headers: { 'content-type': 'application/json', 'x-orbit-token': process.env.LEAD_PUSH_TOKEN || '' }, body: JSON.stringify(lead) }).then(r => { if (!r.ok) console.log('LEAD_PUSH_HTTP ' + r.status); }); } catch (e) { console.log('LEAD_PUSH_FAIL ' + String(e.message).slice(0, 60)); } }  // 業主自有推送通道：完整內容走這裡（非 log）；DB 全掛時此為唯一遞送路徑
   let r = await toNeon(lead);
   if (!r) r = await toSupabase(lead);
-  if (r && !r.ok) console.log('LEAD_PERSIST_FAIL ' + JSON.stringify(r));
-  res.status(200).json({ ok: true, persisted: !!(r && r.ok), backend: (r && r.ok) ? r.backend : 'log-pool', note: '已收到。方案報價與後續建議將寄至你的信箱。' });
+  const persisted = !!(r && r.ok);
+  if (!persisted) console.log('LEAD_PERSIST_FAIL backend=' + String((r && r.backend) || 'none') + ' err=' + String((r && r.error) || 'all-backends-unavailable').slice(0, 120));
+  if (!persisted) return res.status(503).json({ ok: false, persisted: false, backend: (r && r.backend) || 'none', error: 'persist-failed', note: '系統暫時無法寫入收單池（不是你的問題）。請稍後重試一次，或直接加 LINE 官方帳號，會有人馬上接手。' });  // ZD-P1-01：持久化失敗不得回 ok:true（log-pool 假成功已移除）
+  return res.status(200).json({ ok: true, persisted: true, backend: r.backend, note: '已收到你的需求，我們會盡快與你聯繫。' });  // 誠實文案：本端點無寄信行為，不再承諾「寄至你的信箱」
 };
