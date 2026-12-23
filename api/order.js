@@ -4,7 +4,8 @@
    ③ GET /api/order → 金流模式探測（給 /checkout 頁顯示＋ops 監控，不洩任何金鑰字串）。
    對公分帳（人工匯款）：樂天國際銀行 826・臺銀松山 BKTWTWTP060・Payoneer 直連——於 /legal 與 /checkout 明示，屬「預留啟用」通道，正式以業務核可報價單為準。
    ZD-QC-03 P0（金額權威化）：應收金額一律由後端核定價目錄重算（T1 7,800／T2 13,900／T3 24,800＋5% 稅・TWD）；前端 amount 僅作一致性驗證，不一致即 409 拒單，未知方案 422。
-   ZD-QC-03 覆驗修復（AC-02/AC-04）：數量限 1–9 整數（0／負數／小數／非法一律拒絕，不自動改 1）；查重 Fail-Closed（查重失敗或查重庫不可用不建單）＋ order-dupguard 單語句原子認領做並發防護。 */
+   ZD-QC-03 覆驗修復（AC-02/AC-04）：數量限 1–9 整數（0／負數／小數／非法一律拒絕，不自動改 1）；查重 Fail-Closed（查重失敗或查重庫不可用不建單）＋ order-dupguard 單語句原子認領做並發防護。
+   AC-04 收斂修復（真實 DB 50 並發實證）：認領唯一索引衝突（23505）分流＋過期認領接管（服務恢復可重試）＋認領權杖隨列持久化（pain 欄）＋持久化前原子續約驗所有權（ensureClaim，殘留請求不得寫入第二筆訂單）。 */
 
 function orderId() { return 'ORD-' + String(Date.now()).slice(-6) + '-' + Math.random().toString(36).slice(2, 5).toUpperCase(); }
 
@@ -251,22 +252,35 @@ module.exports = async function handler(req, res) {
   const desc = priced.product + (priced.qty > 1 ? ' ×' + priced.qty : '');
   const quoteRef = String(b.ref || '').slice(0, 40);   // 報價單號（QT-…）或 OC 參照：保留與訂單金額的可追溯關聯（指令二之5）
 
-  /* ===== ZD-QC-03 覆驗修復（Manus FAIL #2／AC-04）：重複訂單防護 Fail-Closed =====
+  /* ===== ZD-QC-03 覆驗修復＋AC-04 收斂修復：重複訂單防護 Fail-Closed =====
      原實作：查重 catch 吞錯續建（ORDER_DUPCHECK_SKIP）＝查重失敗仍可建第二筆訂單——已移除。
-     新行為：① 查重命中（同報價單號／同 email+金額 15 分鐘）→ 409 回既有訂單＋既有 OC，不重複開單。
+     行為：① 查重命中（同報價單號／同 email+金額 15 分鐘）→ 409 回既有訂單＋既有 OC，不重複開單。
      ② 查重拋錯、或查重資料庫不可用（無法確認是否已有訂單）→ 503 拒單（Fail-Closed），不建單、不收款、不發 OC。
-     ③ 並發防護：建單前以單一 SQL 敘述（INSERT…WHERE NOT EXISTS…RETURNING，語句級原子）寫入 order-dupguard 認領列
-        （TTL 2 分鐘自動失效；流程結束於 finally 釋放認領），並發同報價請求只有一個能取得認領而建單。
-        終點防重（order-dupguard 的 UNIQUE 部分索引）屬 Schema 變更，依令另提最小變更方案待董事長授權，本輪不動 Schema。 */
+     ③ 並發防護三層（AC-04 收斂修復，真實 DB 50 並發實證）：
+        ⅰ 認領列單語句原子取得（INSERT…WHERE NOT EXISTS…RETURNING）＋ DB 部分唯一索引 idx_leads_dupguard_quoteid
+          （Migration 草案待董事長授權）。索引衝突（23505）分流：先查既有訂單 → 409 帶既有 OC；
+          認領新鮮（<2 分鐘）→ 409 建單中；過期認領（>2 分鐘＝原持有者已終止）→ 接管刪除後重試認領一次（服務恢復可重試）。
+        ⅱ 認領權杖（claimToken）持久化於認領列 pain 欄——每請求唯一，作為認領所有權憑證；釋放僅刪自身權杖列。
+        ⅲ 持久化前 ensureClaim()：UPDATE…WHERE pain=權杖 AND 未過期 RETURNING（原子續約＋驗所有權）；
+          0 列＝認領已遺失／被接管 → 503 不持久化（殘留請求不得寫入第二筆訂單）。 */
   const sqlD = (() => { const NURL = process.env.NEON_CONNECTION_STRING || ''; if (!NURL) return null; try { return require('@neondatabase/serverless').neon(NURL); } catch { return null; } })();
   if (!sqlD) return res.status(503).json({ ok: false, error: 'dup-check-unavailable（查重資料庫未就緒，無法確認是否已有訂單——依 Fail-Closed 原則不建單）',
     note: '訂單未建立、未收任何款項、不產生付款義務。請稍後重試一次，或改用人工報價／加 LINE @580ctuew。' });
   let guardHeld = false;
-  const releaseGuard = async () => {   // 認領釋放（best-effort；釋放失敗僅留紀錄，認領列 TTL 2 分鐘自動失效不阻重試）
+  const claimToken = 'claim:' + require('crypto').randomBytes(6).toString('hex');   // 認領權杖：隨認領列持久化（pain 欄）
+  const releaseGuard = async () => {   // 認領釋放（僅刪自身權杖列；best-effort，釋放失敗僅留紀錄，TTL 2 分鐘自動失效不阻重試）
     if (!guardHeld) return;
     guardHeld = false;
-    try { await sqlD`DELETE FROM leads WHERE kind = 'order-dupguard' AND quote_id = ${quoteRef}`; }
+    try { await sqlD`DELETE FROM leads WHERE kind = 'order-dupguard' AND quote_id = ${quoteRef} AND pain = ${claimToken}`; }
     catch (e) { console.log('DUPGUARD_RELEASE_FAIL ' + String(e.message || e).slice(0, 80)); }
+  };
+  const ensureClaim = async () => {   // 持久化前原子續約＋驗所有權（防認領過期被接管後殘留請求寫入第二筆訂單）
+    if (!guardHeld) return true;   // 無報價單號的請求無認領（由 email+金額查重兜底）
+    try {
+      const own = await sqlD`UPDATE leads SET at = ${new Date().toISOString()} WHERE kind = 'order-dupguard' AND quote_id = ${quoteRef} AND pain = ${claimToken} AND at > now() - interval '2 minutes' RETURNING id`;
+      if (!own.length) console.log('DUPGUARD_CLAIM_LOST quoteRef=' + quoteRef);
+      return own.length > 0;
+    } catch (e) { console.log('DUPGUARD_VERIFY_FAIL ' + String(e.message || e).slice(0, 80)); return false; }   // 查核失敗＝Fail-Closed 不持久化
   };
   try {
     let dup = null;
@@ -275,20 +289,40 @@ module.exports = async function handler(req, res) {
     if (dup) return res.status(409).json({ ok: false, error: 'duplicate-submission（此報價已建立訂單，不重複開單）', existing_order: dup.quote_id, oc: dup.oc, quote_ref: quoteRef,
       note: '同一訂單只會有一組 OC 對帳碼；請以既有訂單號與 OC 匯款即可，勿重複匯款。' });
     if (quoteRef) {   // 並發認領（無報價單號的請求由 email+金額查重兜底；殘餘並發風險見結案報告）
-      const claim = await sqlD`INSERT INTO leads (kind, email, order_status, quote_id, oc, amount, currency, product, pain, page, transcript, at)
-        SELECT 'order-dupguard', '', 'dupguard', ${quoteRef}, '', ${amount}, 'TWD', ${priced.product}, 'claim', '/api/order',
+      const tryClaim = () => sqlD`INSERT INTO leads (kind, email, order_status, quote_id, oc, amount, currency, product, pain, page, transcript, at)
+        SELECT 'order-dupguard', '', 'dupguard', ${quoteRef}, '', ${amount}, 'TWD', ${priced.product}, ${claimToken}, '/api/order',
                ${JSON.stringify([{ r: 'system', c: 'DUPGUARD claim quoteRef=' + quoteRef }])}::jsonb, ${new Date().toISOString()}
         WHERE NOT EXISTS (SELECT 1 FROM leads WHERE
           (kind = 'order-sandbox' AND transcript->0->>'c' LIKE ${'%quoteRef=' + quoteRef + '%'})
           OR (kind = 'order-dupguard' AND quote_id = ${quoteRef} AND at > now() - interval '2 minutes') LIMIT 1)
         RETURNING id`;
-      if (!claim.length) {   // 認領失敗＝已有訂單、或另一併發請求剛取得認領 → 一律拒絕，不建第二筆
-        const d3 = await sqlD`SELECT quote_id, oc FROM leads WHERE kind = 'order-sandbox' AND transcript->0->>'c' LIKE ${'%quoteRef=' + quoteRef + '%'} ORDER BY at DESC LIMIT 1`;
-        if (d3.length) return res.status(409).json({ ok: false, error: 'duplicate-submission（此報價已建立訂單，不重複開單）', existing_order: d3[0].quote_id, oc: d3[0].oc, quote_ref: quoteRef,
-          note: '同一訂單只會有一組 OC 對帳碼；請以既有訂單號與 OC 匯款即可，勿重複匯款。' });
-        return res.status(409).json({ ok: false, error: 'duplicate-submission（同一報價已有進行中的建單請求，不重複開單）', quote_ref: quoteRef,
-          note: '請勿重複提交；若 2 分鐘後仍未取得訂單，請稍後重試或改用人工報價。' });
+      const conflictResolve = async () => {   // 23505 分流（只做查詢與過期接管；查詢類錯誤重拋 → 外層 503 Fail-Closed）
+        const d4 = await sqlD`SELECT quote_id, oc FROM leads WHERE kind = 'order-sandbox' AND transcript->0->>'c' LIKE ${'%quoteRef=' + quoteRef + '%'} ORDER BY at DESC LIMIT 1`;
+        if (d4.length) return { kind: 'order', dup: d4[0] };   // 認領衝突期間訂單已完成 → 回既有訂單
+        const g = await sqlD`SELECT id, at FROM leads WHERE kind = 'order-dupguard' AND quote_id = ${quoteRef} ORDER BY at DESC LIMIT 1`;
+        if (g.length && (Date.now() - new Date(g[0].at).getTime()) < 2 * 60 * 1000) return { kind: 'progress' };   // 新鮮認領＝他人建單中
+        const took = await sqlD`DELETE FROM leads WHERE kind = 'order-dupguard' AND quote_id = ${quoteRef} AND at <= now() - interval '2 minutes' RETURNING id`;
+        if (!took.length) return { kind: 'progress' };   // 過期認領已被他人接管
+        const again = await tryClaim();
+        return (again && again.length) ? { kind: 'owned' } : { kind: 'progress' };   // 接管後再衝突 → Fail-Closed 503（外層 catch）
+      };
+      let state = null;
+      try {
+        const claim = await tryClaim();
+        if (claim && claim.length) state = { kind: 'owned' };
+        else {
+          const d3 = await sqlD`SELECT quote_id, oc FROM leads WHERE kind = 'order-sandbox' AND transcript->0->>'c' LIKE ${'%quoteRef=' + quoteRef + '%'} ORDER BY at DESC LIMIT 1`;
+          state = d3.length ? { kind: 'order', dup: d3[0] } : { kind: 'progress' };
+        }
+      } catch (e) {
+        const uniq = e && (e.code === '23505' || /duplicate key/i.test(String(e.message || e)));
+        if (!uniq) throw e;   // 非 23505 的資料庫錯誤一律重拋 → 外層 Fail-Closed 503
+        state = await conflictResolve();
       }
+      if (state.kind === 'order') return res.status(409).json({ ok: false, error: 'duplicate-submission（此報價已建立訂單，不重複開單）', existing_order: state.dup.quote_id, oc: state.dup.oc, quote_ref: quoteRef,
+        note: '同一訂單只會有一組 OC 對帳碼；請以既有訂單號與 OC 匯款即可，勿重複匯款。' });
+      if (state.kind === 'progress') return res.status(409).json({ ok: false, error: 'duplicate-submission（同一報價已有進行中的建單請求，不重複開單）', quote_ref: quoteRef,
+        note: '請勿重複提交；若 2 分鐘後仍未取得訂單，請稍後重試或改用人工報價。' });
       guardHeld = true;
     }
   } catch (e) {
@@ -308,6 +342,8 @@ module.exports = async function handler(req, res) {
         let s;
         if (stripeKey.startsWith('sk_live_')) s = await stripeSandbox(stripeKey, { ...b, ref: refL, amount, desc, qty: priced.qty });
         else s = await paypalLive(paypalCid, paypalSecret, { ...b, ref: refL, amount, desc, qty: priced.qty });
+        if (!(await ensureClaim())) return res.status(503).json({ ok: false, error: 'order-claim-lost（建單認領已失效或被接管，訂單未建立；付款連結未回傳、未收任何款項）',
+          note: '訂單未建立、未收任何款項、不產生付款義務。請稍後重試一次，或改用人工報價／加 LINE @580ctuew。' });   // AC-04：認領遺失不得持久化
         const syncL = await syncLead({ ref: refL, email: b.email, company: b.company, desc, amount, quoteRef, provider: (stripeKey.startsWith('sk_live_') ? 'stripe' : 'paypal') + '-live', status: 'payment_session_created' });
         if (!syncL || syncL.persisted !== true) return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立；付款連結未回傳、未收任何款項）' });   // ZD-QC-03 P0：持久化失敗不得回成功
         console.log('ORDER ' + JSON.stringify({ ref: refL, mode: 'live', amount }));
@@ -321,6 +357,8 @@ module.exports = async function handler(req, res) {
     try {
       if (stripeKey.startsWith('sk_test_')) {
         const s = await stripeSandbox(stripeKey, { ...b, ref, amount, desc, qty: priced.qty });
+        if (!(await ensureClaim())) return res.status(503).json({ ok: false, error: 'order-claim-lost（建單認領已失效或被接管，訂單未建立；付款連結未回傳、未收任何款項）',
+          note: '訂單未建立、未收任何款項、不產生付款義務。請稍後重試一次，或改用人工報價／加 LINE @580ctuew。' });   // AC-04：認領遺失不得持久化
         const sync = await syncLead({ ref, email: b.email, company: b.company, desc, amount, quoteRef, provider: 'stripe-sandbox', status: 'payment_session_created' });
         if (!sync || sync.persisted !== true) return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立；付款連結未回傳、未收任何款項）' });   // ZD-QC-03 P0：持久化失敗不得回成功
         console.log('ORDER ' + JSON.stringify({ ref, provider: 'stripe-sandbox', session: s.sessionId, amount, desc }));
@@ -328,6 +366,8 @@ module.exports = async function handler(req, res) {
       }
       if (paypalCid) {
         const p = await paypalSandbox(paypalCid, paypalSecret, { ...b, ref, amount, desc, qty: priced.qty });
+        if (!(await ensureClaim())) return res.status(503).json({ ok: false, error: 'order-claim-lost（建單認領已失效或被接管，訂單未建立；付款連結未回傳、未收任何款項）',
+          note: '訂單未建立、未收任何款項、不產生付款義務。請稍後重試一次，或改用人工報價／加 LINE @580ctuew。' });   // AC-04：認領遺失不得持久化
         const sync = await syncLead({ ref, email: b.email, company: b.company, desc, amount, quoteRef, provider: 'paypal-sandbox', status: 'payment_session_created' });
         if (!sync || sync.persisted !== true) return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立；付款連結未回傳、未收任何款項）' });   // ZD-QC-03 P0：持久化失敗不得回成功
         console.log('ORDER ' + JSON.stringify({ ref, provider: 'paypal-sandbox', order: p.sessionId, amount, desc }));
@@ -339,6 +379,8 @@ module.exports = async function handler(req, res) {
          DB 不可用時維持原行為；終點防重複（UNIQUE 約束）屬 Schema 變更，待業主授權另行處理。 */
       const oc = await ocDedupe(makeOC(), sqlD, 6);   // OC 由可信後端生成（ZD-REV-OC）：與訂單唯一對應、隨收單池持久保存
       if (!(amount > 0)) return res.status(400).json({ ok: false, error: 'amount must be positive（金額需大於 0）' });   // 覆核 #5
+      if (!(await ensureClaim())) return res.status(503).json({ ok: false, error: 'order-claim-lost（建單認領已失效或被接管，訂單未建立、未收任何款項）',
+        note: '訂單未建立、未收任何款項、不產生付款義務。請稍後重試一次，或改用人工報價／加 LINE @580ctuew。' });   // AC-04：認領遺失不得持久化
       const payUrl = '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount + '&oc=' + oc;
       /* 董事長覆核令 ①-3（本輪 QC 新發現）：訂單持久化失敗不得回 200＋發 OC——
          否則客戶會拿到一張後台無紀錄、無法核銷的 OC 並可能據此匯款（寧可失敗重試，不可漏單假成功）。 */
