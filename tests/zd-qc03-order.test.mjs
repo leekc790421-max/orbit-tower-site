@@ -269,3 +269,104 @@ test('TA Stripe 路徑：session 金額=後端核定價×100；竄改金額在�
     assert.equal(stripeCalls.length, 1, '拒單後不得新增 stripe 呼叫');
   } finally { delete process.env.STRIPE_SECRET_KEY; }
 });
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ZD-QC-03 覆驗輪測試（董事長最終缺陷收斂令第五節固定測試範圍 1–8）：
+   範圍1＝R1（非法數量拒絕）；範圍2＝R2（合法數量正常）；範圍3＝R3（查重失敗拒絕）；
+   範圍4＝T5（正常重複提交拒絕，前輪已具）；範圍5＝R5（並行重複提交保護）；
+   範圍6＝T1＋T3（OC 與訂單金額一致，前輪已具）；範圍7＝T4＋R7（持久化失敗不假成功＋認領釋放可重試）；
+   範圍8＝本檔全部＋test-core／test-guard 重跑（既有功能回歸）。
+   全部寫入測試限隔離環境（fake Neon＋mock fetch，零正式資料）。 ═══════════════════════ */
+
+/* ══ R1（範圍1）：非法數量一律拒絕——0／負數／小數／非數字／空白／>9／缺漏，不得自動改成 1 ══ */
+test('R1 非法數量拒絕：0、-1、1.5、"abc"、空白、10、null、缺漏 → 422 invalid-qty，不建單、不發 OC、不觸及查重', async () => {
+  resetDB();
+  const bads = [0, -1, 1.5, 'abc', '', '   ', 10, 0.9, -7, null, '1e99'];
+  for (let i = 0; i < bads.length; i++) {
+    const r = mkRes();
+    await handler(mkReq('POST', { ref: 'QT-2512-R1-' + i, item: 'T1', qty: bads[i], amount: 8190, email: 'r1-' + i + '@test.tw' }), r);
+    assert.equal(r.code, 422, 'qty=' + JSON.stringify(bads[i]) + ' 必須 422');
+    assert.ok(String(r.payload.error).includes('invalid-qty'), 'qty=' + JSON.stringify(bads[i]) + ' 錯誤碼須為 invalid-qty');
+    assert.equal(r.payload.oc, undefined, '非法數量不得發 OC');
+  }
+  const miss = mkRes();
+  await handler(mkReq('POST', { ref: 'QT-2512-R1-MISS', item: 'T1', amount: 8190, email: 'r1miss@test.tw' }), miss);
+  assert.equal(miss.code, 422, '缺漏 qty 不得沿用舊夾制自動改成 1');
+  assert.equal(leadsCalls.length, 0, '非法數量不得寫入收單池');
+  assert.equal(fake.__state.orders.length, 0, '不得產生任何認領列或訂單');
+});
+
+/* ══ R2（範圍2）：合法數量 1–9 全數正常建單，金額＝後端核定價×qty＋5% 稅 ══ */
+test('R2 合法數量正常：T1 qty=3 → 7,800×3+5%稅=24,570 可建單；qty=9 邊界值可建單；入庫金額=後端核定', async () => {
+  resetDB();
+  for (const q of [1, 3, 9]) {
+    const sub = 7800 * q, grand = sub + Math.round(sub * 0.05);
+    const r = mkRes();
+    await handler(mkReq('POST', { ref: 'QT-2512-R2-' + q, item: 'T1', qty: q, amount: grand, email: 'r2-' + q + '@test.tw' }), r);
+    assert.equal(r.code, 200, 'qty=' + q + ' 應正常建單（核准範圍 1–9）');
+    assert.equal(leadsCalls[leadsCalls.length - 1].amount, grand, 'qty=' + q + ' 入庫金額必須＝後端核定含稅價 ' + grand);
+    assert.match(r.payload.oc, /^[A-HJ-KM-NP-Z2-9]{8}$/, 'qty=' + q + ' 仍由後端發 OC');
+    assert.equal(r.payload.order_status, 'payment_pending');
+  }
+});
+
+/* ══ R3（範圍3）：查重失敗必須 Fail-Closed——查詢拋錯與認領寫入拋錯都不得建單 ══ */
+test('R3 查重失敗 Fail-Closed：SELECT 拋錯 → 503 dup-check-failed；認領 INSERT 拋錯 → 503；均不建單不發 OC；復原後重試可建單', async () => {
+  resetDB();
+  fake.__state.failSelect = true;
+  const r1 = mkRes();
+  await handler(mkReq('POST', { ref: 'QT-2512-R3-A', item: 'T2', qty: 1, amount: 14595, email: 'r3a@test.tw' }), r1);
+  fake.__state.failSelect = false;
+  assert.equal(r1.code, 503, '查重 SELECT 拋錯必須 503（原實作吞錯續建＝本次 FAIL #2）');
+  assert.ok(String(r1.payload.error).includes('dup-check-failed'), '錯誤碼須為 dup-check-failed');
+  assert.equal(r1.payload.oc, undefined, '查重失敗不得發 OC');
+  fake.__state.failWrite = true;
+  const r2 = mkRes();
+  await handler(mkReq('POST', { ref: 'QT-2512-R3-B', item: 'T2', qty: 1, amount: 14595, email: 'r3b@test.tw' }), r2);
+  fake.__state.failWrite = false;
+  assert.equal(r2.code, 503, '認領 INSERT 拋錯必須 503（不得吞錯續建）');
+  assert.equal(r2.payload.oc, undefined);
+  assert.equal(fake.__state.orders.length, 0, '兩種查重失敗都不得殘留任何訂單或認領列');
+  assert.equal(leadsCalls.length, 0, '查重失敗不得寫入收單池');
+  const r3 = mkRes();
+  await handler(mkReq('POST', { ref: 'QT-2512-R3-A', item: 'T2', qty: 1, amount: 14595, email: 'r3a@test.tw' }), r3);
+  assert.equal(r3.code, 200, 'Fail-Closed 拒單未污染狀態：復原後同一報價可正常建單');
+});
+
+/* ══ R5（範圍5）：並行重複提交保護——同報價同時提交，只有一個請求能建單 ══ */
+test('R5 並行防護：同報價兩請求並行 → 恰一筆 200、一筆 409；僅一筆有效訂單、一組 OC；認領列已釋放', async () => {
+  resetDB();
+  const body = { ref: 'QT-2512-R5-P', item: 'T2', qty: 1, amount: 14595, email: 'r5@test.tw' };
+  const resA = mkRes(), resB = mkRes();
+  await Promise.all([handler(mkReq('POST', { ...body }), resA), handler(mkReq('POST', { ...body }), resB)]);
+  const codes = [resA.code, resB.code].sort();
+  assert.deepEqual(codes, [200, 409], '並行同報價：恰一個 200 建單、一個 409 拒絕');
+  const ordersInDB = fake.__state.orders.filter(o => o.kind === 'order-sandbox');
+  assert.equal(ordersInDB.length, 1, '只產生一筆有效訂單（不得兩筆）');
+  const winner = resA.code === 200 ? resA : resB;
+  const loser = resA.code === 200 ? resB : resA;
+  assert.equal(ordersInDB[0].oc, winner.payload.oc, '訂單 OC 與成功回應一致');
+  assert.equal(ordersInDB[0].amount, 14595, '訂單金額＝後端核定價');
+  if (loser.payload.existing_order) assert.equal(loser.payload.existing_order, winner.payload.order, '409 回成功方訂單號');
+  const guards = fake.__state.orders.filter(o => o.kind === 'order-dupguard');
+  assert.equal(guards.length, 0, '流程結束後認領列已釋放（finally）');
+});
+
+/* ══ R7（範圍7 補強）：認領後持久化失敗 → 503 不假成功、認領列已釋放、同一報價立即重試可建單 ══ */
+test('R7 認領後持久化失敗：503 order-not-persisted、不發 OC、認領列釋放、立即重試可建單（不殘留封鎖）', async () => {
+  resetDB();
+  failPersist = true;
+  const r1 = mkRes();
+  await handler(mkReq('POST', { ref: 'QT-2512-R7-F', item: 'T1', qty: 1, amount: 8190, email: 'r7@test.tw' }), r1);
+  assert.equal(r1.code, 503);
+  assert.ok(String(r1.payload.error).includes('order-not-persisted'), '持久化失敗＝誠實 503');
+  assert.equal(r1.payload.oc, undefined, '持久化失敗不得發 OC');
+  assert.equal(r1.payload.payUrl, undefined, '不得回付款連結');
+  const guardsAfterFail = fake.__state.orders.filter(o => o.kind === 'order-dupguard');
+  assert.equal(guardsAfterFail.length, 0, '失敗後認領列必須釋放（不殘留 15 分鐘／2 分鐘封鎖）');
+  failPersist = false;
+  const r2 = mkRes();
+  await handler(mkReq('POST', { ref: 'QT-2512-R7-F', item: 'T1', qty: 1, amount: 8190, email: 'r7@test.tw' }), r2);
+  assert.equal(r2.code, 200, '同一報價立即重試可正常建單');
+  assert.match(r2.payload.oc, /^[A-HJ-KM-NP-Z2-9]{8}$/, '重試建單由後端重新發行 OC（前次失敗未發碼）');
+});
