@@ -33,8 +33,8 @@ async function stripeSandbox(secret, b) {
     method: 'POST',
     headers: { Authorization: AUTH(secret), 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'mode=payment'
-      + '&success_url=' + encodeURIComponent(b.successUrl || 'https://xingdeng.tw/checkout/confirm?paid=1')
-      + '&cancel_url=' + encodeURIComponent(b.cancelUrl || 'https://xingdeng.tw/checkout')
+      + '&success_url=' + encodeURIComponent(b.successUrl || 'https://tower.xingdeng.tw/checkout/confirm?paid=1')  /* ZD-REV-02：預設回跳改 tower 域（主站 /checkout/confirm 404 實測） */
+      + '&cancel_url=' + encodeURIComponent(b.cancelUrl || 'https://tower.xingdeng.tw/checkout')
       + '&line_items[0][price_data][currency]=twd'
       + '&line_items[0][price_data][product_data][name]=' + encodeURIComponent(b.desc || '光曦星軌')
       + '&line_items[0][price_data][unit_amount]=' + Math.round(amt)
@@ -58,7 +58,7 @@ async function paypalSandbox(clientId, clientSecret, b) {
     headers: { Authorization: AUTH(t.access_token), 'Content-Type': 'application/json' },
     body: JSON.stringify({
       intent: 'CAPTURE', purchase_units: [{ reference_id: b.ref || '', description: b.desc || '光曦星軌', amount: { currency_code: 'TWD', value: String(((b.amount || 0) / 1).toFixed(0)) } }],
-      application_context: { return_url: b.successUrl || 'https://xingdeng.tw/checkout/confirm?paid=1', cancel_url: b.cancelUrl || 'https://xingdeng.tw/checkout' }
+      application_context: { return_url: b.successUrl || 'https://tower.xingdeng.tw/checkout/confirm?paid=1', cancel_url: b.cancelUrl || 'https://tower.xingdeng.tw/checkout' }
     })
   }).then(r => r.json());
   const link = (o.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve');
@@ -76,7 +76,7 @@ async function paypalLive(clientId, clientSecret, b) {
   const o = await fetch('https://api-m.paypal.com/v2/checkout/orders', {
     method: 'POST', headers: { Authorization: AUTH(t.access_token), 'Content-Type': 'application/json' },
     body: JSON.stringify({ intent: 'CAPTURE', purchase_units: [{ reference_id: b.ref || '', description: b.desc || '光曦星軌', amount: { currency_code: 'TWD', value: String((b.amount || 0).toFixed(0)) } }],
-      application_context: { return_url: b.successUrl || 'https://xingdeng.tw/checkout/confirm?paid=1&mode=live', cancel_url: b.cancelUrl || 'https://xingdeng.tw/checkout' } })
+      application_context: { return_url: b.successUrl || 'https://tower.xingdeng.tw/checkout/confirm?paid=1&mode=live', cancel_url: b.cancelUrl || 'https://tower.xingdeng.tw/checkout' } })
   }).then(r => r.json());
   const link = (o.links || []).find(l => l.rel === 'payer-action' || l.rel === 'approve');
   if (!link) throw new Error('paypal-live no approval link');
