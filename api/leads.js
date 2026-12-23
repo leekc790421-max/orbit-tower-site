@@ -16,19 +16,30 @@ async function readBody(req) {
 }
 
 let _sql = null;
+let _migrated = false;
 function neon() {
   if (!NURL) return null;
   try { if (!_sql) _sql = require('@neondatabase/serverless').neon(NURL); return _sql; }
   catch { return null; } // 驅動未打包（舊版靜態部署）→ 降級
 }
 
+/* ZD-REV-OC 相容性遷移（指令書第五節：最小訂單欄位，先提出遷移不破壞既有資料）：
+   ADD COLUMN IF NOT EXISTS 為冪等相容遷移——既有資料全部保留、未提供時為 NULL。
+   oc＝訂單驗證碼（後端生成）；amount/currency/product＝訂單金額幣別產品（人工通道對帳欄位）。 */
+async function ensureOrderColumns() {
+  if (_migrated) return;
+  try { await (neon())`ALTER TABLE leads ADD COLUMN IF NOT EXISTS oc TEXT, ADD COLUMN IF NOT EXISTS amount NUMERIC, ADD COLUMN IF NOT EXISTS currency TEXT, ADD COLUMN IF NOT EXISTS product TEXT`; _migrated = true; }
+  catch (e) { console.log('LEAD_MIGRATE_FAIL ' + String(e && e.message || e).slice(0, 120)); }   // 遷移失敗不擋收單主流程，下次請求重試
+}
+
 async function toNeon(lead) {
   const sql = neon();
   if (!sql) return null;
+  await ensureOrderColumns();   // 冪等相容遷移（oc/amount/currency/product），失敗不擋主流程
   try {
-    await sql`INSERT INTO leads (kind, email, name, company, role, topic, intent, message, industry, pain, page, phone, transcript, order_status, quote_id, funnel_score, funnel_tier, ip, at, site, source, tenant_key)
+    await sql`INSERT INTO leads (kind, email, name, company, role, topic, intent, message, industry, pain, page, phone, transcript, order_status, quote_id, oc, amount, currency, product, funnel_score, funnel_tier, ip, at, site, source, tenant_key)
       VALUES (${lead.kind}, ${lead.email}, ${lead.name}, ${lead.company}, ${lead.role}, ${lead.topic}, ${lead.intent}, ${lead.message}, ${lead.industry}, ${lead.pain}, ${lead.page}, ${lead.phone},
-              ${JSON.stringify(lead.transcript)}::jsonb, ${lead.order_status || null}, ${lead.quote_id || null}, ${lead.funnel_score}, ${lead.funnel_tier}, ${lead.ip}, ${lead.at},
+              ${JSON.stringify(lead.transcript)}::jsonb, ${lead.order_status || null}, ${lead.quote_id || null}, ${lead.oc || null}, ${lead.amount == null ? null : Number(lead.amount)}, ${lead.currency || null}, ${lead.product || null}, ${lead.funnel_score}, ${lead.funnel_tier}, ${lead.ip}, ${lead.at},
               ${lead.site}, ${lead.source}, ${lead.tenant_key})`;
     return { ok: true, backend: 'neon' };
   } catch (e) { return { ok: false, backend: 'neon', error: String(e && e.message || e).slice(0, 160) }; }
@@ -113,6 +124,10 @@ module.exports = async function handler(req, res) {
     tenant_key: clip(b.tenant_key || process.env.DEFAULT_TENANT_ID || 'snt-main', 64),
     order_status: clip(b.order_status, 40),     // /api/order syncLead 帶入
     quote_id: clip(b.quote_id, 80),
+    oc: clip(b.oc, 20).toUpperCase(),           // 訂單驗證碼（後端生成；人工通道對帳識別）
+    amount: b.amount == null ? null : Number(b.amount),   // 訂單金額（人工通道入帳核對）
+    currency: clip(b.currency, 8),              // 幣別（TWD／USD；嚴禁混用）
+    product: clip(b.product, 200),              // 產品／服務名（人工通道履約依據）
     transcript: Array.isArray(b.transcript) ? b.transcript.slice(-8).map(m => ({
       r: String(m.r || m.role || ''), c: String(m.c || m.content || '').slice(0, 400)
     })) : [],
@@ -164,5 +179,22 @@ module.exports = async function handler(req, res) {
   const persisted = !!(r && r.ok);
   if (!persisted) console.log('LEAD_PERSIST_FAIL backend=' + String((r && r.backend) || 'none') + ' err=' + String((r && r.error) || 'all-backends-unavailable').slice(0, 120));
   if (!persisted) return res.status(503).json({ ok: false, persisted: false, backend: (r && r.backend) || 'none', error: 'persist-failed', note: '系統暫時無法寫入收單池（不是你的問題）。請稍後重試一次，或直接加 LINE 官方帳號，會有人馬上接手。' });  // ZD-P1-01：持久化失敗不得回 ok:true（log-pool 假成功已移除）
+  /* ZD-REV-10（主站通知補鏈）：新詢問／訂單入庫後通知管理員（觸發人工接單訊號）。
+     內容不含 email／電話／姓名等個資（僅業主可於後台名單查看完整內容——不複製不必要的個資）。
+     Mock/真實分離：非 production 一律 log-only。 */
+  {
+    const NTF_KINDS = ['order-sandbox', 'order-reconciled', 'contact', 'strategist-chat', 'quote'];
+    if (NTF_KINDS.includes(lead.kind) || lead.oc || (lead.order_status && lead.order_status !== 'sandbox_ordered')) {
+      const ocTxt = lead.oc ? '\nOC 對帳碼：' + lead.oc : '';
+      const amtTxt = lead.amount != null ? '\n金額：' + (lead.currency || 'TWD') + ' ' + lead.amount : '';
+      const txt = '【新進收單】' + lead.kind + '｜站點 ' + lead.site + '\n狀態：' + (lead.order_status || 'received') + ocTxt + amtTxt + '\n來源頁：' + (lead.page || '—');
+      if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') console.log('LEAD_NOTIFY_MOCK ' + lead.kind);
+      else {
+        const token = process.env.LINE_CHANNEL_TOKEN || process.env.LINE_CHANNEL_ACCESS_TOKEN || '';
+        const tos = String(process.env.LINE_OPS_RECIPIENTS || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (token && tos.length) { try { for (const to of tos) await fetch('https://api.line.me/v2/bot/message/push', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ to, messages: [{ type: 'text', text: txt }] }) }); } catch (e) { console.log('LEAD_NOTIFY_FAIL ' + String(e.message || e).slice(0, 120)); } }
+      }
+    }
+  }
   return res.status(200).json({ ok: true, persisted: true, backend: r.backend, note: '已收到你的需求，我們會盡快與你聯繫。' });  // 誠實文案：本端點無寄信行為，不再承諾「寄至你的信箱」
 };

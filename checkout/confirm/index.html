@@ -25,9 +25,9 @@
 <div class="card">
 <h3 style="margin:0 0 8px;font-size:16px">下一步會發生的事</h3>
 <ol style="font-size:14.5px;line-height:2;margin:0 0 0 18px;color:#334155">
-<li>報價意圖（order_status: quoted）已同步進收單池，業務窗口 24 小時內回覆 Email。</li>
-<li>本階段為沙箱模式：確認後不會產生真實扣款，正式金流將於你綁定 sk_test／sandbox 金鑰後啟用。</li>
-<li>如需加快：加 <a href="https://line.me/R/ti/p/@580ctuew" style="color:#06C755;font-weight:700">LINE 官方帳號 @580ctuew</a>，告知訂單編號，AI 直接把你的對話排進業務準時。</li>
+<li>訂單已同步進收單池，並生成 <b>OC 對帳碼</b>——匯款時請於銀行備註 OC，後台依 OC 核對實際入帳後登記核銷。</li>
+<li>本階段為人工匯款通道（樂天銀行 826／台銀電匯／Payoneer 付款連結）：未完成匯款前，訂單狀態為「待付款」；入帳核對完成才標記「已確認收款」，不會有任何自動扣款。</li>
+<li>核銷完成後系統會以 Email 通知你並啟動交付／履約；如需加快：加 <a href="https://line.me/R/ti/p/@580ctuew" style="color:#06C755;font-weight:700">LINE 官方帳號 @580ctuew</a>，告知訂單編號與 OC。</li>
 </ol>
 </div>
 <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
@@ -46,9 +46,14 @@
  var paid=q.get('paid');
  var amt=q.get('amount');
  var chip=document.getElementById('chip'),ttl=document.getElementById('ttl'),msg=document.getElementById('msg');
- chip.textContent=paid?'🎉 支付回調（沙箱）':(mode==='sandbox'||mode==='local-sandbox'?'✅ 沙箱訂單已建立':'📄 報價單已產出');
- ttl.textContent='訂單 ' + order + ' 已進入 quoted 狀態';
- msg.innerHTML=(amt?'定金金額：<b>NT$' + (+amt).toLocaleString('en-US') + '</b>，':'')+'已於' + (mode === 'local-sandbox' ? '本地沙箱' : (mode || '檢視模式')) + '受理——報價意圖與名單已同步收單池。';
+ chip.textContent=paid?'🎉 已確認收款':(mode==='sandbox'||mode==='local-sandbox'||mode==='manual'?'✅ 訂單已建立（待付款）':'📄 報價單已產出');
+ ttl.textContent='訂單 ' + order + '（' + (paid?'已核銷・履約中':'待付款／待核銷') + '）';
+ msg.innerHTML=(amt?'定金金額：<b>NT$' + (+amt).toLocaleString('en-US') + '</b>，':'')+'訂單已受理並同步收單池——匯款後由後台依 OC 核對入帳，核銷完成前不會顯示已付款。';
+ /* ZD-INT-04：前台可安全查詢自己的訂單狀態（ref＋OC 雙因子，不涉及其他客戶訂單） */
+ var oc=q.get('oc')||'';
+ if(order.indexOf('ORD-')===0&&oc){ fetch('/api/order?ref='+encodeURIComponent(order)+'&oc='+encodeURIComponent(oc)).then(function(x){return x.json()}).then(function(j){
+   if(j&&j.ok){ chip.textContent=j.paid?'🎉 已確認收款':'⏳ 待付款／待核銷';
+     msg.innerHTML='訂單 <b>'+order+'</b>'+(oc?'・OC <b style="letter-spacing:.12em">'+oc+'</b>':'')+'｜狀態：<b>'+(j.paid?'已確認收款（核銷完成，履約進行中）':'待付款／待核銷')+'</b>'+(j.amount!=null?'｜金額 '+((j.currency||'TWD'))+' '+j.amount:''); } }).catch(function(){}); }
 })();
 </script>
 <script src="/assets/omni.js" defer></script>

@@ -6,15 +6,38 @@
 
 function orderId() { return 'ORD-' + String(Date.now()).slice(-6) + '-' + Math.random().toString(36).slice(2, 5).toUpperCase(); }
 
+/* ZD-REV-OC（PAYMENT ARCHITECTURE LOCK）：訂單驗證碼 OC（Order Confirmation Code）由可信後端生成、
+   與訂單唯一對應、隨 leads 持久保存；供樂天／台銀匯款備註與 Payoneer 核銷比對。OC 只由本端點發出。 */
+const OC_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // 去除易混淆字元（I L O 0 1）
+function ocCheck(core) { let s = 0; for (let i = 0; i < core.length; i++) s = (s * 31 + OC_ALPHABET.indexOf(core[i])) % 337; return OC_ALPHABET[s % OC_ALPHABET.length] + OC_ALPHABET[Math.floor(s / OC_ALPHABET.length) % OC_ALPHABET.length]; }
+function makeOC() { const b = require('crypto').randomBytes(12); let core = ''; for (let i = 0; i < 6; i++) core += OC_ALPHABET[b[i] % OC_ALPHABET.length]; if (new Set(core).size < 3) return makeOC(); return core + ocCheck(core); }
+function ocValid(oc) { const t = String(oc || '').toUpperCase().trim(); if (!/^[A-HJ-NP-Z2-9]{6}[A-HJ-NP-Z2-9]{2}$/.test(t)) return false; return ocCheck(t.slice(0, 6)) === t.slice(6); }
+
+/* 訂單事件通知：人工通道的觸發訊號（管理員 LINE）。Mock/真實分離：非 production 一律 log-only（不外發）。 */
+async function notifyOps(text) {
+  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') { console.log('OPS_NOTIFY_MOCK ' + text); return; }
+  const token = process.env.LINE_CHANNEL_TOKEN || process.env.LINE_CHANNEL_ACCESS_TOKEN || '';
+  const tos = String(process.env.LINE_OPS_RECIPIENTS || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!token || !tos.length) { console.log('OPS_NOTIFY_SKIP missing LINE env'); return; }
+  try { for (const to of tos) await fetch('https://api.line.me/v2/bot/message/push', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ to, messages: [{ type: 'text', text }] }) }); }
+  catch (e) { console.log('OPS_NOTIFY_FAIL ' + String(e.message || e).slice(0, 120)); }   // 通知失敗不回傳假成功：不拖建單主流程，但留下失敗紀錄
+}
+
+function timingSafeEq(a, b) { const s = String(a || ''), t = String(b || ''); let d = 1; if (s && t && s.length === t.length) { d = 0; for (let i = 0; i < s.length; i++) d |= s.charCodeAt(i) ^ t.charCodeAt(i); } return d === 0; }
+
 async function syncLead(o) {
   const base = process.env.SELF_BASE || 'https://xingdeng.tw';
   try {
-    await fetch(base + '/api/leads', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'order-sandbox', intent: 'kit_purchase', order_status: o.status || 'sandbox_ordered',
-        quote_id: o.ref || '', email: String(o.email || '').slice(0, 120) || 'unknown@orbit.tower',
+    const r = await fetch(base + '/api/leads', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'order-sandbox', intent: 'kit_purchase', order_status: o.status || 'payment_pending',
+        quote_id: o.ref || '', oc: o.oc || '', amount: o.amount == null ? null : Number(o.amount), currency: o.currency || 'TWD', product: o.desc || '',
+        email: String(o.email || '').slice(0, 120) || 'unknown@orbit.tower',
         company: String(o.company || '').slice(0, 120), pain: (o.desc || '') + ' @ ' + (o.provider || ''),
-        page: '/api/order', transcript: [{ r: 'system', c: 'ORDER ' + (o.ref || '') + ' mode=' + (o.mode || 'sandbox') }] }) });
-  } catch (e) { console.log('ORDER_LEAD_FAIL', String(e.message || e)); }
+        page: '/api/order', transcript: [{ r: 'system', c: 'ORDER ' + (o.ref || '') + ' OC=' + (o.oc || '') + ' mode=' + (o.mode || 'manual') }] }) });
+    const j = await r.json().catch(() => ({}));
+    if (!j || j.persisted !== true) console.log('ORDER_LEAD_NOT_PERSISTED http=' + r.status);   // ZD-INT：同步失敗必留可追蹤紀錄（不回傳假成功）
+    return j;
+  } catch (e) { console.log('ORDER_LEAD_FAIL', String(e.message || e)); return null; }
 }
 
 async function readBody(req) {
@@ -88,6 +111,24 @@ module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'content-type');
   res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
   if (req.method === 'OPTIONS') return res.status(204).end();
+  if (req.method === 'GET' && (new URL(req.url, 'http://x').searchParams.get('ref'))) {
+    /* ZD-INT-04：前台訂單狀態回查（唯讀）。雙因子防窮舉：ref（訂單號）＋ OC（後端產生、僅客戶持有）；
+       不回 email／姓名／公司等個資，亦不觸及其他客戶訂單（驗收第 6 項：後台處理後前台可取得正確結果）。 */
+    const u = new URL(req.url, 'http://x');
+    const ref = String(u.searchParams.get('ref') || '').slice(0, 40);
+    const oc = String(u.searchParams.get('oc') || '').toUpperCase().trim();
+    if (!ocValid(oc)) return res.status(403).json({ ok: false, error: 'valid oc required（對帳碼格式不正確）' });
+    const sql = (() => { const NURL = process.env.NEON_CONNECTION_STRING || ''; if (!NURL) return null; try { return require('@neondatabase/serverless').neon(NURL); } catch { return null; } })();
+    if (!sql) return res.status(503).json({ ok: false, error: 'DB 未就緒' });
+    try {
+      const rows = await sql`SELECT order_status, oc, amount, currency, product, at FROM leads WHERE quote_id = ${ref} AND oc = ${oc} ORDER BY at DESC LIMIT 1`;
+      if (!rows.length) return res.status(404).json({ ok: false, error: 'order not found（訂單號＋OC 不匹配）' });
+      const s = rows[0].order_status || 'payment_pending';
+      return res.status(200).json({ ok: true, order: ref, oc: rows[0].oc, order_status: s,
+        paid: s === 'reconciled',           // 唯一可信已付來源＝後台核銷；未核銷一律不顯示已付款
+        amount: rows[0].amount, currency: rows[0].currency, product: rows[0].product, at: rows[0].at });
+    } catch (e) { return res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 120) }); }
+  }
   if (req.method === 'GET') {
     const k = process.env.STRIPE_SECRET_KEY || ''; const pc = process.env.PAYPAL_CLIENT_ID || '';
     const wantLive = process.env.PAYMENT_MODE === 'live';
@@ -99,6 +140,41 @@ module.exports = async function handler(req, res) {
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'GET|POST' });
   let b; try { b = await readBody(req); } catch { return res.status(400).json({ error: 'json required' }); }
+
+  /* 人工通道核銷（第五節 15-17）：POST /api/order {action:'reconcile', ref, oc, transfer_ref, amount, reconciled_by}
+     secret 走 header（同 /api/leads 模式，不落 URL）。核銷＝業主於銀行／Payoneer 後台核對 OC 備註與實際入帳後登記；
+     無可信入帳證據不得呼叫。成功後：訂單狀態改 reconciled（唯一 PAID 來源）＋ 觸發客戶通知（履約起點）。 */
+  if (b.action === 'reconcile') {
+    const provided = String((req.headers && req.headers['x-webhook-secret']) || '').trim() || String((req.headers && req.headers.authorization) || '').replace(/^Bearer\s+/i, '').trim();
+    if (!timingSafeEq(provided, process.env.WEBHOOK_SECRET || '')) return res.status(401).json({ ok: false, error: 'bad or missing x-webhook-secret header' });
+    const refR = String(b.ref || '').slice(0, 40), ocR = String(b.oc || '').toUpperCase().trim();
+    if (!refR || !ocValid(ocR)) return res.status(400).json({ ok: false, error: 'ref + valid oc required' });
+    const tr = String(b.transfer_ref || '').slice(0, 60);   // 匯款末五碼／Payoneer 交易號（入帳證據鏈）
+    if (!tr) return res.status(400).json({ ok: false, error: 'transfer_ref required（匯款末五碼或交易編號）' });
+    const sql = (() => { const NURL = process.env.NEON_CONNECTION_STRING || ''; if (!NURL) return null; try { return require('@neondatabase/serverless').neon(NURL); } catch { return null; } })();
+    if (!sql) return res.status(503).json({ ok: false, error: 'DB 未就緒' });
+    try {
+      const rows = await sql`SELECT id, email, amount, currency, product, order_status, oc FROM leads WHERE quote_id = ${refR} AND oc = ${ocR} ORDER BY at DESC LIMIT 1`;
+      if (!rows.length) return res.status(404).json({ ok: false, error: 'order not found' });
+      if (rows[0].order_status === 'reconciled') return res.status(409).json({ ok: false, error: 'already reconciled（防重複核銷）' });
+      await sql`UPDATE leads SET order_status = 'reconciled' WHERE id = ${rows[0].id}`;
+      await sql`INSERT INTO leads (kind, email, order_status, quote_id, oc, amount, currency, product, pain, page, transcript, at)
+        VALUES ('order-reconciled', ${rows[0].email}, 'reconciled', ${refR}, ${ocR}, ${rows[0].amount}, ${rows[0].currency}, ${rows[0].product},
+                'transfer_ref=' + ${tr} + ' by=' + ${String(b.reconciled_by || 'ops').slice(0, 40)}, '/api/order?action=reconcile',
+                ${JSON.stringify([{ r: 'system', c: 'RECONCILE ' + refR + ' OC=' + ocR + ' ref=' + tr }])}::jsonb, ${new Date().toISOString()})`;
+      notifyOps('【核銷完成】訂單 ' + refR + ' OC=' + ocR + ' 金額 ' + (rows[0].currency || 'TWD') + ' ' + (rows[0].amount == null ? '—' : rows[0].amount) + '｜匯款憑據 ' + tr + '｜啟動履約');
+      /* 客戶通知（Resend）：核銷成功 → 履約＋通知（第五節 17）。非 production 不外發（Mock/真實分離）。 */
+      if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') console.log('CUST_NOTIFY_MOCK reconcile ' + refR + ' → ' + String(rows[0].email).slice(0, 4) + '***');
+      else if (process.env.RESEND_API_KEY && process.env.RESEND_FROM && rows[0].email) {
+        try { await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json' },
+          body: JSON.stringify({ from: process.env.RESEND_FROM, to: [rows[0].email],
+            subject: '【光曦星軌】訂單已確認收款・OC ' + ocR,
+            text: '您的訂單 ' + refR + '（對帳碼 OC ' + ocR + '）已完成入帳核對，款項確認收到。\n我們將依訂單內容啟動交付／履約，並另行通知進度。\n如有疑問請直接回覆本信或聯繫您的業務窗口。\n\n光曦星軌 tower.xingdeng.tw' }) }); }
+        catch (e) { console.log('CUST_NOTIFY_FAIL ' + String(e.message || e).slice(0, 120)); }   // 通知失敗留紀錄；核銷本體已完成（不回滾交易事實）
+      }
+      return res.status(200).json({ ok: true, order: refR, oc: ocR, order_status: 'reconciled', transfer_ref: tr, notified: true });
+    } catch (e) { console.log('RECONCILE_FAIL ' + String(e.message || e).slice(0, 160)); return res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 120) }); }
+  }
 
   const stripeKey = process.env.STRIPE_SECRET_KEY || '';
   const paypalCid = process.env.PAYPAL_CLIENT_ID || '';
@@ -137,13 +213,19 @@ module.exports = async function handler(req, res) {
       console.log('ORDER ' + JSON.stringify({ ref, provider: 'paypal-sandbox', order: p.sessionId, amount, desc }));
       return res.status(200).json({ ok: true, order: ref, provider: 'paypal', mode: 'sandbox', payUrl: p.payUrl });
     }
-    const payUrl = '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount;
-      await syncLead({ ref, email: b.email, company: b.company, desc, amount, provider: 'none', status: 'sandbox_ordered' });
-    console.log('ORDER ' + JSON.stringify({ ref, provider: 'local-stub', amount, desc }));
-    res.status(200).json({ ok: true, order: ref, provider: 'none', mode: 'local-sandbox', payUrl,
-      hint: '尚未綁定沙箱金鑰：現行為純模擬收單，按下確認即產生 quoted→sandbox 訂單。' });
+    const oc = makeOC();   // OC 由可信後端生成（ZD-REV-OC）：與訂單唯一對應、隨收單池持久保存
+    const payUrl = '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount + '&oc=' + oc;
+    await syncLead({ ref, email: b.email, company: b.company, desc, amount, oc, provider: 'none', currency: 'TWD', status: 'payment_pending' });
+    console.log('ORDER ' + JSON.stringify({ ref, oc, provider: 'manual-channel', amount, desc }));
+    notifyOps('【新訂單】' + ref + '\nOC 對帳碼：' + oc + '\n金額：TWD ' + amount + '\n項目：' + desc + '\n待付款 → 待核銷（請依銀行入帳後至後台登記核銷）');
+    res.status(200).json({ ok: true, order: ref, oc, provider: 'none', mode: 'manual', payUrl,
+      payment_channels: ['lot826', 'bktw060', 'payoneer'],   // 既定收款架構（永久鎖定）：樂天 826／台銀 BKTWTWTP060／Payoneer；帳戶資訊見 /payment-policy 與 checkout 頁
+      order_status: 'payment_pending',
+      hint: '人工匯款通道：匯款時請於銀行備註 OC 對帳碼；入帳核對完成後訂單才會標記已收款。' });
   } catch (e) {
-    res.status(200).json({ ok: true, order: ref, provider: 'fallback-local', mode: 'sandbox-unavailable',
-      payUrl: '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount, error: String(e.message || e).slice(0, 160) });
+    /* ZD-INT-02 修復：catch 不得回 ok:true（假成功殘留移除）——provider 失敗即誠實失敗，留可追蹤紀錄 */
+    console.log('ORDER_FAIL ' + String(e.message || e).slice(0, 160));
+    res.status(500).json({ ok: false, error: 'order-failed', detail: String(e.message || e).slice(0, 160),
+      note: '訂單建立失敗（未收任何款項）。報價單仍有效，請稍後重試或改用人工報價。' });
   }
 };

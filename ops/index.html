@@ -8,18 +8,60 @@
 <meta name="robots" content="noindex,nofollow"><title>光曦星閣・光曦星軌｜雲端辦公室・總裁指揮中樞</title>
 <style>
  body{font-family:ui-sans-serif,system-ui,"Noto Sans TC",sans-serif;background:#0B1220;color:#E2E8F0;margin:0;padding:28px;line-height:1.7}
- .wrap{max-width:860px;margin:0 auto} h1{font-size:20px;letter-spacing:.08em} .sub{color:#64748B;font-size:13px}
- table{width:100%;border-collapse:collapse;margin-top:18px;font-size:13px} th{text-align:left;color:#94A3B8;font-weight:500;border-bottom:1px solid #1E293B;padding:8px 6px;font-size:11px;letter-spacing:.15em}
+ .wrap{max-width:960px;margin:0 auto} h1{font-size:20px;letter-spacing:.08em} h2{font-size:15px;letter-spacing:.06em;color:#EDCF70;margin-top:26px} .sub{color:#64748B;font-size:13px}
+ table{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px} th{text-align:left;color:#94A3B8;font-weight:500;border-bottom:1px solid #1E293B;padding:8px 6px;font-size:11px;letter-spacing:.15em}
  td{border-bottom:1px dashed #1E293B;padding:9px 6px;vertical-align:top} .tag{color:#22D3EE;font-size:11px;letter-spacing:.1em}
  button{background:#2563EB;border:0;color:#fff;border-radius:9px;padding:9px 16px;cursor:pointer;font-size:13px;margin:14px 8px 0 0} button.g{background:transparent;border:1px solid #334155}
  .empty{color:#64748B;padding:30px 4px} .warn{font-size:12px;color:#94A3B8;border:1px dashed #334155;padding:10px 14px;border-radius:10px;margin-top:22px}
+ input{background:#101A2E;border:1px solid #334155;color:#E2E8F0;border-radius:9px;padding:9px 12px;font-size:13px}
+ .oc{font-family:monospace;letter-spacing:.1em;color:#22D3EE}
+ .paid{color:#34D399;font-weight:700} .pend{color:#FBBF24;font-weight:700}
 </style></head><body><div class="wrap"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid #D4AF3733;background:linear-gradient(90deg,#101A2E,#0B1220);border-radius:12px;padding:10px 14px;margin-bottom:20px"><b style="color:#EDCF70;letter-spacing:.06em">光曦星閣・光曦星軌</b><span style="color:#64748B;font-size:11px;letter-spacing:.18em">SINGULARITY NEXUS TECHNOLOGY｜指揮中樞</span><span style="flex:1"></span><a href="https://xingdeng.tw/?utm_source=ops-hud" style="color:#94A3B8;font-size:12.5px">⚡ 官網</a><a href="https://orbit.xingdeng.tw/?utm_source=ops-hud&utm_medium=hud" style="color:#94A3B8;font-size:12.5px">🛰 3D 總部</a><a href="https://xingdeng.tw/checkout?utm_source=ops-hud" style="color:#94A3B8;font-size:12.5px">🧾 報價單</a><a href="https://vip.xingdeng.tw/?utm_source=ops-hud&utm_medium=hud" target="_blank" rel="noopener" style="color:#EDCF70;font-size:12.5px;font-weight:700">🌅 命理雙域站・光曦星匯</a><a href="https://vip.xingdeng.tw/?utm_source=ops-hud#axes" target="_blank" rel="noopener" style="color:#94A3B8;font-size:12.5px">✨ VIP</a></div>
 
- <h1>📥 光曦星閣・雲端辦公室｜總裁指揮中樞・收單台</h1><p class="sub">讀本機瀏覽器 <code>ot.leads</code> 佇列——訪客送單後若經郵件通道送達業務匣，此處為第二備援。<b>僅此裝置可見</b>。</p>
+ <h1>📥 光曦星閣・雲端辦公室｜總裁指揮中樞・收單台</h1>
+ <p class="sub">正式訂單來源＝<b>真實收單池（Neon）</b>：貼上 WEBHOOK_SECRET 後按「載入真實訂單」。下方本機快取僅為郵件通道備援（非正式來源）。</p>
+
+ <h2>① 真實收單池（ZD-INT-01：後台接真實訂單來源）</h2>
+ <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="secret" type="password" placeholder="WEBHOOK_SECRET（僅存本機 sessionStorage，不上傳）" style="width:320px"><button id="load">載入真實訂單</button><span id="src" style="font-size:12px;color:#64748B">未連接</span></div>
+ <div id="real"></div>
+ <div id="realBtns" hidden style="margin-top:10px"><button class="g" id="rexp">匯出訂單 JSON</button><button class="g" id="rcsv">匯出訂單 CSV</button></div>
+
+ <h2>② 本機快取備援（ot.leads）</h2>
  <div id="box"></div>
  <div id="btns" hidden><button id="exp">匯出 JSON</button><button id="csv">匯出 CSV</button><button class="g" id="clr">清空（連按兩次確認）</button></div>
- <div class="warn">正式多裝置收單請接表單服務／CRM（API 端點預留於 /api/leads，上線時由 site.js 改 POST 即可）。站方不儲存任何訪客個人資料於伺服器。</div>
+ <div class="warn">真實訂單以 ① 為準（GET /api/leads；secret 走 header 不落 URL）。核銷作業：匯款到帳（銀行備註 OC）後，於業務系統登記 <code>POST /api/order {action:'reconcile', ref, oc, transfer_ref}</code>（x-webhook-secret header）——核銷完成後訂單狀態改「已確認收款」並自動 Email 通知客戶啟動履約。站方後台不儲存任何訪客個人資料於本機以外位置。</div>
 </div><script>
+/* ZD-INT-01：ops 頁接真實收單池（不再以 localStorage 當正式訂單來源） */
+var R=null;
+function maskEmail(e){e=String(e||'');return e?e.slice(0,2)+'***'+(e.indexOf('@')>-1?'@'+e.split('@')[1]:''):''}
+async function loadReal(){
+ var s=(document.getElementById('secret').value||'').trim();
+ if(!s){document.getElementById('real').innerHTML='<p class="empty">請先貼上 WEBHOOK_SECRET。</p>';return}
+ try{sessionStorage.setItem('xd.opsSecret',s)}catch(e){}
+ document.getElementById('real').innerHTML='<p class="empty">載入中…</p>';
+ try{
+  var r=await fetch('/api/leads?n=100',{headers:{'x-webhook-secret':s}});
+  if(!r.ok){document.getElementById('real').innerHTML='<p class="empty">/api/leads 回 '+r.status+'（secret 不符或 DB 未就緒）。</p>';return}
+  var j=await r.json();
+  if(!j||!j.ok||!Array.isArray(j.leads)){document.getElementById('real').innerHTML='<p class="empty">回應格式異常。</p>';return}
+  R=j.leads;
+  var rows=R.filter(function(l){return l.quote_id});
+  var html='<table><tr><th>時間</th><th>訂單編號</th><th>OC 對帳碼</th><th>狀態</th><th>金額</th><th>客戶</th></tr>'+
+   (rows.length?rows.map(function(l){
+    var st=l.order_status==='reconciled'?'<span class="paid">已核銷・履約中</span>':'<span class="pend">待付款／待核銷</span>';
+    return '<tr><td style="white-space:nowrap">'+String(l.at||'').replace('T',' ').slice(0,16)+'</td><td class="tag">'+(l.quote_id||'—')+'</td><td class="oc">'+(l.oc||'—')+'</td><td>'+st+'</td><td>'+((l.amount!=null)?((l.currency||'TWD')+' '+l.amount):'—')+'</td><td>'+maskEmail(l.email)+'</td></tr>'
+   }).join(''):'<tr><td colspan="6">收單池內尚無訂單（quote_id 記錄）</td></tr>')+'</table>';
+  var nlead=R.length-rows.length;
+  document.getElementById('real').innerHTML=html+'<p class="sub" style="margin-top:10px">訂單 '+rows.length+' 筆・其他名單 '+(nlead>0?nlead:0)+' 筆（近 100 筆內）。核銷後金流狀態以本表為準；未核銷一律不得視為已收款。</p>';
+  document.getElementById('realBtns').hidden=false;
+  document.getElementById('src').textContent='已連接（Neon）';document.getElementById('src').style.color='#34D399';
+ }catch(e){document.getElementById('real').innerHTML='<p class="empty">連接失敗：'+String(e.message||e).slice(0,80)+'</p>'}
+}
+document.getElementById('load').addEventListener('click',loadReal);
+try{var ps=sessionStorage.getItem('xd.opsSecret');if(ps){document.getElementById('secret').value=ps;}}catch(e){}
+document.getElementById('rexp')&&document.getElementById('rexp').addEventListener('click',function(){if(R)dl('tower-orders.json',JSON.stringify(R,null,1))});
+document.getElementById('rcsv')&&document.getElementById('rcsv').addEventListener('click',function(){if(!R)return;var rows=[['時間','kind','site','訂單編號','OC','狀態','金額','幣別','客戶(遮罩)']].concat(R.map(function(l){return [l.at,l.kind,l.site,l.quote_id,l.oc,l.order_status||'',l.amount==null?'':l.amount,l.currency||'',maskEmail(l.email)]}));dl('tower-orders.csv','\ufeff'+rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"'}).join(',')}).join('\n'))});
+
 var L=[];try{L=JSON.parse(localStorage.getItem('ot.leads'))||[]}catch(e){}
 var box=document.getElementById('box');
 if(!L.length){box.innerHTML='<p class="empty">本裝置尚無收單——表單送出後會出現在這裡。</p>'}

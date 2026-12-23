@@ -112,7 +112,8 @@ code{background:#F1F5F9;padding:2px 6px;border-radius:6px;font-size:12px}
 
 <div class="panel">
 <h2>名單 — 最近進來的客人</h2>
-<p>姓名已遮罩，點匯出 CSV 會下載本機檔案，不會上傳。</p>
+<div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px"><input id="leadsSecret" type="password" placeholder="貼上 WEBHOOK_SECRET（僅存本機 sessionStorage，不上傳／不落碼）" style="max-width:340px"><button class="btn btn--sm" onclick="loadRealLeads()">載入真實收單池</button><span id="leadsSrc" style="font-size:12px;color:#94A3B8">未連接</span></div>
+<p>姓名已遮罩，點匯出 CSV 會下載本機檔案，不會上傳。<b id="demoTag" style="color:#D97706">［目前顯示：示範資料 DEMO］</b></p>
 <div class="row" style="margin-bottom:10px"><input id="leadSearch" placeholder="搜尋來源 / 意圖…" oninput="renderLeads()"><select id="leadFilter" onchange="renderLeads()"><option value="all">全部狀態</option><option>新進</option><option>已聯繫</option><option>已轉真人</option><option>已結案</option></select><span style="font-size:12px;color:#64748B" id="leadCount"></span></div>
 <div style="overflow:auto"><table><thead><tr><th>時間</th><th>來源</th><th>客人</th><th>想問什麼</th><th>狀態</th><th>下一步</th></tr></thead><tbody id="leadRows"></tbody></table></div>
 </div>
@@ -123,7 +124,7 @@ code{background:#F1F5F9;padding:2px 6px;border-radius:6px;font-size:12px}
 <h2>即時終端機日誌 — Live Stream</h2>
 <p>新事件會用打字機方式跑出來。按「清除」只清畫面，不刪後台紀錄。</p>
 <div class="terminal" id="term"></div>
-<div class="row" style="margin-top:10px"><button class="btn" onclick="clearTerm()">清除畫面</button><button class="btn" onclick="logLine('info','手動測試：LINE Webhook 已觸發，正在轉給真人…')">模擬 LINE Webhook</button><button class="btn" onclick="logLine('info','手動測試：定價查詢 /api/pricing 200 OK')">模擬定價查詢</button></div>
+<div class="row" style="margin-top:10px"><button class="btn" onclick="clearTerm()">清除畫面</button><button class="btn" onclick="logLine('info','[DEMO 示範] 手動測試：LINE Webhook 已觸發，正在轉給真人…（示範日誌，非真實事件）')">DEMO：模擬 LINE Webhook</button><button class="btn" onclick="logLine('info','[DEMO 示範] 手動測試：定價查詢 /api/pricing 200 OK（示範日誌，非真實呼叫）')">DEMO：模擬定價查詢</button></div>
 </div>
 
 <div class="note" style="margin-top:14px">部署：把這個檔案放到 <b>tower.xingdeng.tw</b> 對應的 Vercel 專案 <b>xfls / orbit-tower-site</b> 的 <b>/admin</b> 靜態路由覆蓋舊版即可。其他 4 站不用動這個檔案，只需要讓它們的既有 health 端點能被瀏覽器讀到（CORS）。若連不上，會自動顯示 DEMO 並標示清楚，不會把假數字當真的。</div>
@@ -131,6 +132,7 @@ code{background:#F1F5F9;padding:2px 6px;border-radius:6px;font-size:12px}
 
 <script>
 let paused=false,intervalMs=5000,syncLeft=5.0,lastData={leads:128,revenue:486000,latency:182,events:342};
+let REAL_LEADS=null;   // ZD-INT-01：真實收單池資料（GET /api/leads；secret 只存本機 sessionStorage，不落碼、不上傳）
 let aiData=[
 {id:'N-01',name:'接待總機',job:'接待',status:'正常',lat:168,hand:32,do:'先回你，問不清楚轉真人',dont:'不會直接報價、收款、做決定'},
 {id:'N-02',name:'戰略問答',job:'接待',status:'正常',lat:212,hand:58,do:'幫你把需求想清楚',dont:'不會自動寫 CRM、自動跟進 21 天'},
@@ -157,8 +159,31 @@ let domains=[
 let alerts=[
 {lv:'中',msg:'N-06 廣告推薦延遲 310ms，高於平常，建議檢查 /api/ad-bot/feed',time:'11:44',done:false},
 {lv:'低',msg:'VIP 網域延遲略高，但仍在可接受範圍',time:'11:30',done:false},
-{lv:'高',msg:'示範：若 /api/health 回 500，這裡會跳高警示並寫入日誌',time:'11:12',done:true},
+{lv:'高',msg:'[DEMO 示範] 若 /api/health 回 500，這裡會跳高警示並寫入日誌（此條為示範資料，非真實事件）',time:'11:12',done:true},
 ];
+/* ZD-INT-01：名單接真實收單池（GET /api/leads，secret 走 header 不落 URL）。
+   未載入真實資料時，畫面一律明示「示範資料 DEMO」（第 10 項假資料清除／隔離規則）。 */
+async function loadRealLeads(){
+  var s=(document.getElementById('leadsSecret').value||'').trim();
+  if(!s){logLine('warn','請先貼上 WEBHOOK_SECRET（僅存本機 sessionStorage，不會上傳）。');return}
+  try{sessionStorage.setItem('xd.leadsSecret',s)}catch(e){}
+  logLine('info','連接真實收單池…');
+  try{
+    var r=await fetch('/api/leads?n=100',{headers:{'x-webhook-secret':s}});
+    if(!r.ok){logLine('err','/api/leads 回 '+r.status+'（secret 不符或 DB 未就緒）——維持示範資料模式。');return}
+    var j=await r.json();
+    if(!j||!j.ok||!Array.isArray(j.leads)){logLine('err','回應格式異常——維持示範資料模式。');return}
+    REAL_LEADS=j.leads;
+    var pend=REAL_LEADS.filter(function(l){return l.order_status&&l.order_status!=='reconciled'&&l.quote_id});
+    var pendAmt=pend.reduce(function(a,l){return a+(l.amount==null?0:Number(l.amount))},0);
+    lastData={leads:REAL_LEADS.length,pendingOrders:pend.length,pendingAmount:pendAmt,events:REAL_LEADS.length};
+    renderKPIs();renderLeads();
+    var tag=document.getElementById('demoTag');if(tag)tag.textContent='［真實收單池資料·共 '+REAL_LEADS.length+' 筆］';if(tag)tag.style.color='#059669';
+    var src=document.getElementById('leadsSrc');if(src){src.textContent='已連接（Neon）';src.style.color='#059669'}
+    logLine('ok','真實收單池已載入：'+REAL_LEADS.length+' 筆（待核銷訂單 '+pend.length+' 筆，金額合計 NT$'+pendAmt.toLocaleString('en-US')+'）');
+  }catch(e){logLine('err','連接失敗：'+String(e.message||e).slice(0,80)+'——維持示範資料模式。');}
+}
+(function(){ try{var s=sessionStorage.getItem('xd.leadsSecret');if(s){document.getElementById('leadsSecret').value=s;}}catch(e){} })();
 let aiFilter='all';let termEl=document.getElementById('term');
 function logLine(type,msg){let time=new Date().toLocaleTimeString('zh-TW',{hour12:false});let cls=type==='err'?'err':type==='warn'?'warn':'ok';let div=document.createElement('div');div.innerHTML=`<span style="color:#94A3B8">[${time}]</span> <span class="${cls}">${msg}</span>`;termEl.appendChild(div);termEl.scrollTop=termEl.scrollHeight;let c=document.querySelector('.cursor');if(c)c.remove();let cur=document.createElement('span');cur.className='cursor';cur.textContent=' ';termEl.appendChild(cur);}
 function clearTerm(){termEl.innerHTML='';logLine('info','畫面已清除，後台紀錄不受影響。');}
@@ -168,7 +193,15 @@ document.getElementById('interval').onchange=e=>{intervalMs=+e.target.value;sync
 document.getElementById('syncBtn').onclick=()=>{doSync();logLine('info','手動立即同步已觸發');};
 function animateNum(el,to){let from=+(el.dataset.v||0);let start=performance.now(),dur=900;function f(now){let p=Math.min(1,(now-start)/dur);let e2=1-Math.pow(1-p,3);let v=Math.round(from+(to-from)*e2);el.textContent=v.toLocaleString('en-US');if(p<1)requestAnimationFrame(f);else el.dataset.v=to;}requestAnimationFrame(f);}
 function drawSpark(canvas,data,color){let ctx=canvas.getContext('2d');let w=canvas.clientWidth,h=canvas.clientHeight;canvas.width=w*2;canvas.height=h*2;ctx.scale(2,2);ctx.clearRect(0,0,w,h);ctx.beginPath();data.forEach((v,i)=>{let x=i/(data.length-1)*w,y=h-6-(v-Math.min(...data))/(Math.max(...data)-Math.min(...data)+1)*(h-14);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.strokeStyle=color;ctx.lineWidth=1.6;ctx.stroke();let g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,color+'33');g.addColorStop(1,color+'00');ctx.lineTo(w,h);ctx.lineTo(0,h);ctx.closePath();ctx.fillStyle=g;ctx.fill();}
-function renderKPIs(){let el=document.getElementById('kpis');el.innerHTML='';let defs=[{t:'總名單數',v:lastData.leads,s:'比昨天 +6',c:'#0EA5E9',spark:[18,22,20,28,26,32,30,36]},{t:'預估營收 (NT$)',v:lastData.revenue,s:'本月累計 · 僅供參考',c:'#10B981',spark:[320,340,330,380,360,410,395,430]},{t:'API 延遲 (ms)',v:lastData.latency,s:'目標 < 300ms',c:'#F59E0B',spark:[180,210,170,240,190,160,200,182]},{t:'今日事件數',v:lastData.events,s:'含 LINE / 定價 / 追蹤',c:'#8B5CF6',spark:[40,55,48,70,62,78,71,84]}];defs.forEach((d,i)=>{let div=document.createElement('div');div.className='card';div.innerHTML=`<h3>${d.t}</h3><div class="num" data-v="0">0</div><div class="sub">${d.s}</div><canvas class="spark" id="sp${i}"></canvas>`;el.appendChild(div);setTimeout(()=>{animateNum(div.querySelector('.num'),d.v);drawSpark(div.querySelector('canvas'),d.spark,d.c);},80*i);});}
+function renderKPIs(){let el=document.getElementById('kpis');el.innerHTML='';let real=!!REAL_LEADS;let defs=real?[
+ {t:'收單池名單',v:lastData.leads,s:'GET /api/leads 實載（近 100 筆內）',c:'#0EA5E9',spark:[18,22,20,28,26,32,30,36]},
+ {t:'待核銷訂單',v:lastData.pendingOrders,s:'人工通道：待付款／待核銷',c:'#F59E0B',spark:[4,3,5,4,6,5,7,6]},
+ {t:'待核銷金額 (NT$)',v:lastData.pendingAmount,s:'未入帳核銷——不得視為已收款',c:'#DC2626',spark:[3,5,4,6,5,7,6,8]},
+ {t:'今日事件數',v:lastData.events,s:'收單池近端計數',c:'#8B5CF6',spark:[40,55,48,70,62,78,71,84]}]:[
+ {t:'總名單數',v:lastData.leads,s:'[DEMO 示範數字] 載入真實收單池後更新',c:'#0EA5E9',spark:[18,22,20,28,26,32,30,36]},
+ {t:'預估營收 (NT$)',v:lastData.revenue,s:'[DEMO 示範數字] 非真實營收',c:'#10B981',spark:[320,340,330,380,360,410,395,430]},
+ {t:'API 延遲 (ms)',v:lastData.latency,s:'[DEMO 示範數字] 可用各站「測試」按鈕實測',c:'#F59E0B',spark:[180,210,170,240,190,160,200,182]},
+ {t:'今日事件數',v:lastData.events,s:'[DEMO 示範數字]',c:'#8B5CF6',spark:[40,55,48,70,62,78,71,84]}];defs.forEach((d,i)=>{let div=document.createElement('div');div.className='card';div.innerHTML=`<h3>${d.t}</h3><div class="num" data-v="0">0</div><div class="sub">${d.s}</div><canvas class="spark" id="sp${i}"></canvas>`;el.appendChild(div);setTimeout(()=>{animateNum(div.querySelector('.num'),d.v);drawSpark(div.querySelector('canvas'),d.spark,d.c);},80*i);});}
 let chartData=Array.from({length:30},(_,i)=>({f:40+Math.sin(i/3)*12+Math.random()*8,l:150+Math.sin(i/4)*40+Math.random()*30}));
 let mainCanvas=document.getElementById('mainChart');
 function drawMain(){let ctx=mainCanvas.getContext('2d');let w=mainCanvas.clientWidth,h=mainCanvas.clientHeight;mainCanvas.width=w*2;mainCanvas.height=h*2;ctx.scale(2,2);ctx.clearRect(0,0,w,h);ctx.strokeStyle='#E2E8F0';ctx.lineWidth=1;[0.25,0.5,0.75].forEach(p=>{ctx.beginPath();ctx.moveTo(0,h*p);ctx.lineTo(w,h*p);ctx.stroke();});function line(key,color,scale){ctx.beginPath();chartData.forEach((d,i)=>{let x=i/(chartData.length-1)*w,y=h-20-(d[key]/scale)*(h-50);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.strokeStyle=color;ctx.lineWidth=2;ctx.shadowColor=color;ctx.shadowBlur=8;ctx.stroke();ctx.shadowBlur=0;ctx.lineTo(w,h);ctx.lineTo(0,h);ctx.closePath();let g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,color+'22');g.addColorStop(1,color+'00');ctx.fillStyle=g;ctx.fill();}line('f','#0EA5E9',90);line('l','#10B981',360);}
@@ -177,14 +210,35 @@ mainCanvas.addEventListener('mousemove',e=>{let r=mainCanvas.getBoundingClientRe
 function renderAI(){let tb=document.getElementById('aiRows');tb.innerHTML='';aiData.filter(a=>aiFilter==='all'||a.job===aiFilter).forEach(a=>{let tr=document.createElement('tr');tr.innerHTML=`<td><b>${a.id}</b><br><span style="color:#64748B">${a.name}</span></td><td>${a.job}</td><td><span class="badge ${a.status==='正常'?'live':'demo'}">${a.status}</span></td><td style="font-variant-numeric:tabular-nums">${a.lat} ms</td><td>${a.hand}%</td><td><div style="font-size:12px">會：${a.do}</div><div style="font-size:12px;color:#64748B">不會：${a.dont}</div></td>`;tb.appendChild(tr);});}
 function filterAI(f){aiFilter=f;renderAI();}
 function renderDomains(){document.getElementById('nodes').innerHTML=domains.map(d=>`<span class="node"><span class="dot ${d.st==='留意'?'blue':''}"></span>${d.n} · ${d.lat}ms</span>`).join('');document.getElementById('domainCards').innerHTML=domains.map((d,i)=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #F1F5F9;gap:8px;flex-wrap:wrap"><span><span class="dot ${d.st==='留意'?'blue':''}" style="display:inline-block;margin-right:8px"></span><b>${d.n}</b> <span style="color:#64748B;font-size:12px">${d.st} · ${d.vercel}</span><br><a href="${d.url}" target="_blank" rel="noopener" style="font-size:12px">${d.url}</a></span><span style="display:flex;gap:6px;align-items:center"><span style="font-variant-numeric:tabular-nums;font-size:13px">${d.lat} ms · HTTP ${d.code}</span><button class="btn" onclick="testOne(${i})">測試</button></span></div>`).join('');}
-function renderLeads(){let q=(document.getElementById('leadSearch').value||'').toLowerCase();let f=document.getElementById('leadFilter').value;let rows=leads.filter(l=>(f==='all'||l.status===f)&&(l.src.includes(q)||l.intent.includes(q)||l.name.includes(q)));document.getElementById('leadRows').innerHTML=rows.map(l=>`<tr><td>${l.t}</td><td>${l.src}</td><td>${l.name}</td><td>${l.intent}</td><td>${l.status}</td><td>${l.next}</td></tr>`).join('')||'<tr><td colspan="6" style="color:#64748B">沒有符合的名單</td></tr>';document.getElementById('leadCount').textContent=`共 ${rows.length} 筆`;}
+function renderLeads(){
+  /* ZD-INT-01：真實資料優先；未連接時示範資料並明確標註（不得冒充真實名單） */
+  if(REAL_LEADS){let rows=REAL_LEADS.map(function(l){let em=String(l.email||'');let mask=em?em.slice(0,2)+'***'+(em.split('@')[1]?'@'+em.split('@')[1]:''):'—';
+    let st=l.order_status==='reconciled'?'已核銷':(l.order_status?'待核銷':'名單');
+    let amt=l.amount!=null?((l.currency||'TWD')+' '+l.amount):'';
+    let ocTxt=l.oc?'<span style="font-family:monospace;letter-spacing:.08em;color:#2563EB">'+l.oc+'</span>':'';
+    return {t:String(l.at||'').replace('T',' ').slice(0,16),src:l.site||l.kind||'—',name:mask,intent:(l.product||l.kind||'—')+(amt?'｜'+amt:''),status:st,next:(l.order_status==='reconciled'?'履約已啟動':ocTxt||'依 OC 對帳後核銷')};
+  });
+   let q=(document.getElementById('leadSearch').value||'').toLowerCase();let f=document.getElementById('leadFilter').value;
+   let shown=rows.filter(r=>(f==='all'||r.status===f)&&(r.src.toLowerCase().includes(q)||r.intent.toLowerCase().includes(q)||r.name.toLowerCase().includes(q)));
+   document.getElementById('leadRows').innerHTML=shown.map(r=>`<tr><td>${r.t}</td><td>${r.src}</td><td>${r.name}</td><td>${r.intent}</td><td>${r.status}</td><td>${r.next}</td></tr>`).join('')||'<tr><td colspan="6" style="color:#64748B">沒有符合的名單</td></tr>';
+   document.getElementById('leadCount').textContent=`真實收單池：共 ${shown.length} 筆（顯示近 100 筆內）`;return;}
+  let q=(document.getElementById('leadSearch').value||'').toLowerCase();let f=document.getElementById('leadFilter').value;let rows=leads.filter(l=>(f==='all'||l.status===f)&&(l.src.includes(q)||l.intent.includes(q)||l.name.includes(q)));document.getElementById('leadRows').innerHTML=rows.map(l=>`<tr><td>${l.t}</td><td>${l.src} [DEMO]</td><td>${l.name}</td><td>${l.intent}</td><td>${l.status}</td><td>${l.next}</td></tr>`).join('')||'<tr><td colspan="6" style="color:#64748B">沒有符合的名單</td></tr>';document.getElementById('leadCount').textContent=`示範資料：共 ${rows.length} 筆`;}
 function renderAlerts(){document.getElementById('alerts').innerHTML=alerts.map((a,i)=>`<div style="display:flex;gap:10px;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #F1F5F9;flex-wrap:wrap"><span><span class="badge ${a.lv==='高'?'demo':a.lv==='中'?'sandbox':'live'}">${a.lv}</span> ${a.msg} <span style="color:#64748B;font-size:12px">${a.time}</span></span><button class="btn" onclick="markDone(${i})">${a.done?'已處理':'標示已處理'}</button></div>`).join('');}
 function markDone(i){alerts[i].done=!alerts[i].done;renderAlerts();logLine('info',`警示已${alerts[i].done?'標示處理':'取消處理'}：${alerts[i].msg}`);}
-function doSync(){lastData={leads:lastData.leads+Math.floor(Math.random()*2),revenue:lastData.revenue+Math.floor(Math.random()*3000),latency:150+Math.floor(Math.random()*80),events:lastData.events+Math.floor(Math.random()*4)};renderKPIs();document.getElementById('lastSync').textContent='上次同步：'+new Date().toLocaleTimeString('zh-TW',{hour12:false});logLine('info',`同步完成 · 名單 ${lastData.leads} · 延遲 ${lastData.latency}ms`);}
+function doSync(){
+  /* ZD-INT-01：有 secret 時同步真實收單池；無 secret 時明示 DEMO（不生成假增長數字） */
+  if(REAL_LEADS&&sessionStorage.getItem('xd.leadsSecret')){loadRealLeads();}
+  else {logLine('warn','同步跳過：未連接真實收單池（畫面維持示範資料 DEMO，非真實數據）');}
+  document.getElementById('lastSync').textContent='上次同步：'+new Date().toLocaleTimeString('zh-TW',{hour12:false});
+}
 function testOne(i){let d=domains[i];let t0=performance.now();fetch(d.url,{mode:'no-cors'}).then(()=>{let ms=Math.round(performance.now()-t0);d.lat=ms;d.st=ms<300?'正常':'留意';renderDomains();logLine('info',`${d.n} 回應 ${ms}ms`);}).catch(()=>{logLine('warn',`${d.n} 無法連線（可能 CORS）`);});}
 function testAll(){domains.forEach((d,i)=>setTimeout(()=>testOne(i),i*300));}
-function exportCSV(){let rows=[['時間','來源','客人','意圖','狀態','下一步'],...leads.map(l=>[l.t,l.src,l.name,l.intent,l.status,l.next])];let csv='\ufeff'+rows.map(r=>r.join(',')).join('\n');let blob=new Blob([csv],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='snt-leads.csv';a.click();logLine('info','名單 CSV 已匯出（本機下載）');}
-renderKPIs();renderAI();renderDomains();renderLeads();renderAlerts();logLine('info','SNT v7.2 戰情室已啟動 · DEMO 模式');
+function exportCSV(){let rows,head;
+  if(REAL_LEADS){head=['時間','kind','站點','客人(遮罩)','訂單編號','OC','狀態','金額','幣別'];
+    rows=REAL_LEADS.map(l=>[l.at,l.kind,l.site,String(l.email||'').replace(/^(..).*(@.*)$/,'$1***$2'),l.quote_id||'',l.oc||'',l.order_status||'名單',l.amount==null?'':l.amount,l.currency||'']);}
+  else{head=['時間','來源','客人','意圖','狀態','下一步'];rows=leads.map(l=>[l.t,l.src+' [DEMO]',l.name,l.intent,l.status,l.next]);}
+  let csv='\ufeff'+[head,...rows].map(r=>r.join(',')).join('\n');let blob=new Blob([csv],{type:'text/csv;charset=utf-8'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='snt-leads.csv';a.click();logLine('info','名單 CSV 已匯出（本機下載'+(REAL_LEADS?'·真實收單池':'·示範資料')+'）');}
+renderKPIs();renderAI();renderDomains();renderLeads();renderAlerts();logLine('info','SNT v7.3 戰情室已啟動 · 示範資料模式（連接真實收單池：名單區貼上 WEBHOOK_SECRET 後按「載入真實收單池」）');
 </script>
   <script src="/pwa.js" defer></script>
 </body>
