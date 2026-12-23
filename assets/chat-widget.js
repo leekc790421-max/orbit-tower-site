@@ -62,7 +62,7 @@
       var em=slot.querySelector('#sntEm').value.trim();
       if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){slot.querySelector('#sntEm').focus();return}
       this.textContent='⋯';
-      try{await fetch(HUB+'/api/leads',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:em,industry:(his[0]||{}).c||'',pain:'',page:location.pathname,transcript:his.slice(-8).map(function(m){return{r:m.r,c:m.c}})})});
+      try{const _lr=await fetch(HUB+'/api/leads',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:em,industry:(his[0]||{}).c||'',pain:'',page:location.pathname,transcript:his.slice(-8).map(function(m){return{r:m.r,c:m.c}})})});if(!_lr.ok)throw new Error('lead http '+_lr.status);
         slot.innerHTML='<div class="snt-lead" style="border-style:solid">✅ 已送達維修台佇列。想要真人立刻對談：LINE <a class="ln" href="https://line.me/R/ti/p/@580ctuew">@580ctuew</a>・或先逛 <a class="ln" href="'+HUB+'/kits">懶人包展示櫃</a>。</div>';}
       catch(e){this.textContent='再試一次'}
     };
