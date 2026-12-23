@@ -46,6 +46,8 @@
  var paid=q.get('paid');
  var amt=q.get('amount');
  var chip=document.getElementById('chip'),ttl=document.getElementById('ttl'),msg=document.getElementById('msg');
+ /* 覆核令 QC（第二 Z.AI #1）：反射型 DOM XSS 修復——URL 參數 order/oc 入 innerHTML 前一律 esc() 全跳脫（比照 admin/index.html） */
+ var esc=function(s){return String(s||'').replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]})};
  chip.textContent=paid?'🔔 付款回報已接收（核對中）':(mode==='sandbox'||mode==='local-sandbox'||mode==='manual'?'✅ 訂單已建立（待付款）':'📄 報價單已產出');
  ttl.textContent='訂單 ' + order + '（待核銷）';
  msg.innerHTML=(amt?'定金金額：<b>NT$' + (+amt).toLocaleString('en-US') + '</b>，':'')+'訂單已受理並同步收單池——匯款後由後台依 OC 核對入帳，核銷完成前一律為「待付款」，不會僅因回跳參數就顯示已付款。';
@@ -55,7 +57,7 @@
  if(order.indexOf('ORD-')===0&&oc){ fetch('/api/order?ref='+encodeURIComponent(order)+'&oc='+encodeURIComponent(oc)).then(function(x){return x.json()}).then(function(j){
    if(j&&j.ok){ chip.textContent=j.paid?'🎉 已確認收款（後台核銷完成）':'⏳ 待付款／待核銷';
      ttl.textContent='訂單 ' + order + '（' + (j.paid?'已核銷・履約中':'待付款／待核銷') + '）';
-     msg.innerHTML='訂單 <b>'+order+'</b>'+(oc?'・OC <b style="letter-spacing:.12em">'+oc+'</b>':'')+'｜狀態：<b>'+(j.paid?'已確認收款（核銷完成，履約進行中）':'待付款／待核銷')+'</b>'+(j.amount!=null?'｜金額 '+((j.currency||'TWD'))+' '+j.amount:''); } }).catch(function(){}); }
+     msg.innerHTML='訂單 <b>'+esc(order)+'</b>'+(oc?'・OC <b style="letter-spacing:.12em">'+esc(oc)+'</b>':'')+'｜狀態：<b>'+(j.paid?'已確認收款（核銷完成，履約進行中）':'待付款／待核銷')+'</b>'+(j.amount!=null?'｜金額 '+((j.currency||'TWD'))+' '+j.amount:''); } }).catch(function(){}); }
 })();
 </script>
 <script src="/assets/omni.js" defer></script>
