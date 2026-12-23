@@ -221,7 +221,14 @@ module.exports = async function handler(req, res) {
     const oc = makeOC();   // OC 由可信後端生成（ZD-REV-OC）：與訂單唯一對應、隨收單池持久保存
     if (!(amount > 0)) return res.status(400).json({ ok: false, error: 'amount must be positive（金額需大於 0）' });   // 覆核 #5
     const payUrl = '/checkout/confirm?mode=sandbox&order=' + ref + '&amount=' + amount + '&oc=' + oc;
-    await syncLead({ ref, email: b.email, company: b.company, desc, amount, oc, provider: 'none', currency: 'TWD', status: 'payment_pending' });
+    /* 董事長覆核令 ①-3（本輪 QC 新發現）：訂單持久化失敗不得回 200＋發 OC——
+       否則客戶會拿到一張後台無紀錄、無法核銷的 OC 並可能據此匯款（寧可失敗重試，不可漏單假成功）。 */
+    const sync = await syncLead({ ref, email: b.email, company: b.company, desc, amount, oc, provider: 'none', currency: 'TWD', status: 'payment_pending' });
+    if (!sync || sync.persisted !== true) {
+      console.log('ORDER_NOT_PERSISTED ' + JSON.stringify({ ref, oc, backend: (sync && sync.backend) || 'none' }));
+      return res.status(503).json({ ok: false, error: 'order-not-persisted（收單池暫時不可用，訂單未建立）',
+        note: '訂單未建立、未收任何款項，不產生付款義務。請稍後重試一次，或改用人工報價／加 LINE @580ctuew。' });
+    }
     console.log('ORDER ' + JSON.stringify({ ref, oc, provider: 'manual-channel', amount, desc }));
     await notifyOps('【新訂單】' + ref + '\nOC 對帳碼：' + oc + '\n金額：TWD ' + amount + '\n項目：' + desc + '\n待付款 → 待核銷（請依銀行入帳後至後台登記核銷）');   // 覆核 #8：await
     res.status(200).json({ ok: true, order: ref, oc, provider: 'none', mode: 'manual', payUrl,
