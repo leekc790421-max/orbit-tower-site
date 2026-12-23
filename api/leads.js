@@ -32,16 +32,61 @@ async function ensureOrderColumns() {
   catch (e) { console.log('LEAD_MIGRATE_FAIL ' + String(e && e.message || e).slice(0, 120)); }   // 遷移失敗不擋收單主流程，下次請求重試
 }
 
+/* ══ AC-04（ZD-QC-03）永久訂單唯一性——資料庫約束層（唯一性最終裁決者）══
+   依執行令第三節 AC04-02／AC04-03：唯一約束必須直接涵蓋最終有效訂單（kind='order-sandbox'），
+   由 db/ac04/10_migration_v2.sql 建立之部分唯一索引 idx_leads_final_order_idem 裁決；
+   SELECT 查重／認領鎖／TTL／finally 釋放僅為應用層快速路徑，不再是唯一屏障。
+   部署安全（雙向相容，任一順序皆可）：
+   ①本檔不做任何 DDL——未經董事長授權不得變更正式庫 Schema；
+   ②程式可先於 Migration 部署：偵測欄位／索引未就緒時自動降級舊制路徑（行為與現行完全一致，
+     僅多留 AC04_INDEX_MISSING 紀錄），Migration 套用後即時自動切換全量保護（偵測不快取）；
+   ③偵測查詢本身失敗＝資料庫不可用＝Fail-Closed 不持久化（不得假成功、更不得無約束建單）。
+   偵測結果不跨請求快取：Migration 套用後即時生效，亦避免容器長駐導致偵測狀態過時；
+   兩個 catalog 小查詢之成本相對訂單量級可忽略。 */
+async function ac04Ready(sql) {
+  try {
+    const cols = await sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'leads' AND column_name IN ('idem_key','quote_ref','order_source')`;
+    if (cols.length < 3) return { ready: false, reason: 'columns-missing' };
+    const idx = await sql`SELECT 1 AS ok FROM pg_indexes WHERE indexname = 'idx_leads_final_order_idem' LIMIT 1`;
+    return { ready: idx.length > 0, reason: idx.length > 0 ? 'ok' : 'index-missing' };
+  } catch (e) {
+    return { ready: false, reason: 'probe-failed', error: String(e && e.message || e).slice(0, 120) };   // 偵測失敗＝Fail-Closed（不入快取）
+  }
+}
+
 async function toNeon(lead) {
   const sql = neon();
   if (!sql) return null;
   await ensureOrderColumns();   // 冪等相容遷移（oc/amount/currency/product），失敗不擋主流程
+  const ac04 = await ac04Ready(sql);
+  /* AC04：偵測查詢失敗＝資料庫不可用＝Fail-Closed 不持久化（無法確認是否已有訂單時不得建新單） */
+  if (ac04.reason === 'probe-failed') return { ok: false, backend: 'neon', error: 'ac04-probe-failed: ' + ac04.error };
+  if (ac04.ready) {
+    /* AC04-03 原子寫入：單語句 INSERT＋部分唯一索引（idx_leads_final_order_idem）資料庫裁決。
+       並發重複提交：僅一列落庫；衝突方安全讀回既有訂單（不重複建單、不重複收款、不重複發 OC）。
+       極端競態（衝突但讀不回既有列）＝Fail-Closed 回失敗，不得假成功。 */
+    try {
+      const ins = await sql`INSERT INTO leads (kind, email, name, company, role, topic, intent, message, industry, pain, page, phone, transcript, order_status, quote_id, oc, amount, currency, product, funnel_score, funnel_tier, ip, at, site, source, tenant_key, quote_ref, idem_key, order_source)
+        VALUES (${lead.kind}, ${lead.email}, ${lead.name}, ${lead.company}, ${lead.role}, ${lead.topic}, ${lead.intent}, ${lead.message}, ${lead.industry}, ${lead.pain}, ${lead.page}, ${lead.phone},
+                ${JSON.stringify(lead.transcript)}::jsonb, ${lead.order_status || null}, ${lead.quote_id || null}, ${lead.oc || null}, ${lead.amount == null ? null : Number(lead.amount)}, ${lead.currency || null}, ${lead.product || null}, ${lead.funnel_score}, ${lead.funnel_tier}, ${lead.ip}, ${lead.at},
+                ${lead.site}, ${lead.source}, ${lead.tenant_key}, ${lead.quote_ref || null}, ${lead.idem_key || null}, ${lead.order_source || null})
+        ON CONFLICT (idem_key) WHERE kind = 'order-sandbox' AND idem_key IS NOT NULL AND (dup_superseded IS DISTINCT FROM true) DO NOTHING
+        RETURNING id, quote_id, oc, order_status`;
+      if (ins.length) return { ok: true, backend: 'neon', duplicate: false, ac04: 'db-guarded', row: ins[0] };
+      const ex = await sql`SELECT quote_id, oc, order_status, amount, currency, product FROM leads WHERE kind = 'order-sandbox' AND idem_key = ${lead.idem_key} AND (dup_superseded IS DISTINCT FROM true) ORDER BY at DESC LIMIT 1`;
+      if (ex.length) return { ok: true, backend: 'neon', duplicate: true, ac04: 'db-guarded', existing: ex[0] };   // 安全返回既有訂單結果
+      return { ok: false, backend: 'neon', error: 'ac04-conflict-without-existing-row（Fail-Closed）' };
+    } catch (e) { return { ok: false, backend: 'neon', error: String(e && e.message || e).slice(0, 160) };
+    }
+  }
+  if (ac04.reason === 'index-missing') console.log('AC04_INDEX_MISSING Migration 未套用——舊制路徑（唯一性僅由應用層認領護航，非資料庫裁決；套用 db/ac04/10_migration_v2.sql 後自動切換全量保護）');
+  /* 舊制路徑（Migration 未部署時之行為，與現行正式環境完全一致；認領鎖仍由 /api/order 護航） */
   try {
     await sql`INSERT INTO leads (kind, email, name, company, role, topic, intent, message, industry, pain, page, phone, transcript, order_status, quote_id, oc, amount, currency, product, funnel_score, funnel_tier, ip, at, site, source, tenant_key)
       VALUES (${lead.kind}, ${lead.email}, ${lead.name}, ${lead.company}, ${lead.role}, ${lead.topic}, ${lead.intent}, ${lead.message}, ${lead.industry}, ${lead.pain}, ${lead.page}, ${lead.phone},
               ${JSON.stringify(lead.transcript)}::jsonb, ${lead.order_status || null}, ${lead.quote_id || null}, ${lead.oc || null}, ${lead.amount == null ? null : Number(lead.amount)}, ${lead.currency || null}, ${lead.product || null}, ${lead.funnel_score}, ${lead.funnel_tier}, ${lead.ip}, ${lead.at},
               ${lead.site}, ${lead.source}, ${lead.tenant_key})`;
-    return { ok: true, backend: 'neon' };
+    return { ok: true, backend: 'neon', duplicate: false, ac04: 'legacy' };
   } catch (e) { return { ok: false, backend: 'neon', error: String(e && e.message || e).slice(0, 160) }; }
 }
 
@@ -122,6 +167,11 @@ module.exports = async function handler(req, res) {
     site: clip(b.site || b.source || (req.headers || {})['x-site'] || process.env.SITE_KEY || 'unknown', 60),
     source: clip(b.source || (req.headers || {})['x-site'] || process.env.SITE_KEY || 'unknown', 60),
     tenant_key: clip(b.tenant_key || process.env.DEFAULT_TENANT_ID || 'snt-main', 64),
+    /* AC04-01 永久冪等識別：由 /api/order 帶入（穩定冪等鍵／正規化報價參照／明確訂購來源）；
+       非訂單 lead 為空值 → 被唯一索引謂詞排除，不參與唯一性裁決。 */
+    quote_ref: clip(b.quote_ref, 60),
+    idem_key: clip(b.idem_key, 90),
+    order_source: clip(b.order_source, 60),
     order_status: clip(b.order_status, 40),     // /api/order syncLead 帶入
     quote_id: clip(b.quote_id, 80),
     oc: clip(b.oc, 20).toUpperCase(),           // 訂單驗證碼（後端生成；人工通道對帳識別）
@@ -196,5 +246,8 @@ module.exports = async function handler(req, res) {
       }
     }
   }
-  return res.status(200).json({ ok: true, persisted: true, backend: r.backend, note: '已收到你的需求，我們會盡快與你聯繫。' });  // 誠實文案：本端點無寄信行為，不再承諾「寄至你的信箱」
+  /* AC04-03：唯一性衝突時將既有訂單（訂單號＋OC＋狀態）回傳給 /api/order，由其 409 安全返回既有結果 */
+  return res.status(200).json({ ok: true, persisted: true, backend: r.backend, duplicate: r.duplicate === true, ac04: r.ac04,
+    ...(r.duplicate && r.existing ? { existing_order: r.existing.quote_id, existing_oc: r.existing.oc, existing_status: r.existing.order_status } : {}),
+    note: '已收到你的需求，我們會盡快與你聯繫。' });  // 誠實文案：本端點無寄信行為，不再承諾「寄至你的信箱」
 };
