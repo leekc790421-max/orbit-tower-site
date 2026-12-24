@@ -4,7 +4,7 @@
      ├ funnel    GET 因子表・POST {lead} → 熱度分＋分流＋下一步
      ├ seq       GET 序列定義・?tick=1&secret=$CRON_SECRET 排程心跳（沙箱＝預演清單）
      ├ broadcast GET 分眾＋模板・POST {seg,text|tpl} → 零鑰預演／LINE_CHANNEL_TOKEN 在→官方 push
-     ├ ads       POST {event,...} → Meta CAPI／GA4 服务端回传；零鑰＝沙箱收單
+     ├ ads       POST {event,...} → Meta CAPI／GA4 服務端回傳；零鑰＝沙箱收單
      ├ radar     GET 上次巡檢・POST {} / ?tick=1 → 本站 SEO 健檢（僅 xingdeng.tw，合法邊界）
      ├ omo       GET ?code=.. → QR 深度連結・POST {code,...} → 線下留單入漏斗
      └ status    （預設）所有機器人模式摘要・給 ops HUD／roster
@@ -229,7 +229,7 @@ module.exports = async function handler(req, res) {
     if (bot === 'status' || bot === '') return res.status(200).json({ ok: true, corps: 'v27', bots: {
       funnel: { mode: 'local-rules 恆在線' }, seq: { mode: env.cron ? 'cron-guarded' : 'manual/open-tick', sequences: Object.keys(SEQUENCES) },
       broadcast: { mode: env.line ? 'live' : 'queued-batch（無鑰入 push_outbox 佇列，心跳自動沖刷）' }, ads: { mode: (env.meta || env.ga4) ? 'live-bridge' : 'sandbox', buffered_events: adsBuffer },
-      radar: { mode: 'self-audit + 自助心跳（>24h 自動補巡檢&IndexNow）', last: lastScan ? lastScan.at : '尚未巡檢' }, omo: { mode: 'in-memory-ledger', entries: omoLedger.length } }, hit: '信標聚合計數（page/ref，無個資）', index: '收錄量探針（Google＋Bing，12h 節流）', omni: '司令部上線・POST 單调用全鏈', keys: env });
+      radar: { mode: 'self-audit + 自助心跳（>24h 自動補巡檢&IndexNow）', last: lastScan ? lastScan.at : '尚未巡檢' }, omo: { mode: 'in-memory-ledger', entries: omoLedger.length } }, hit: '信標聚合計數（page/ref，無個資）', index: '收錄量探針（Google＋Bing，12h 節流）', omni: '司令部上線・POST 單調用全鏈', keys: env });
     /* ── bot=board 脈搏聚合駕駛艙：三站健康 + 24h 錯誤計數 + 最後心跳（?k=OPS_SECRET）── */
 if (bot === 'board') {
   const sec = process.env.OPS_SECRET || '';
@@ -407,7 +407,7 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
       const nb = await nurtureTick();
       return res.status(200).json({ ok: true, bot: 'pulse-v1', at: new Date().toISOString(), seo: pa, nurture: nb.db ? { mode: nb.mode, assigned: nb.assigned, sent: (nb.sent || []).length, waiting: nb.waiting, outbox_sent: nb.outbox_sent || 0 } : { sandbox: true } });
     }
-    if (bot === 'omni') { /* 全能型業務機器人・司令部：單调用完成 評分→入庫→派工 全鏈 */
+    if (bot === 'omni') { /* 全能型業務機器人・司令部：單調用完成 評分→入庫→派工 全鏈 */
       const s0 = neon();
       if (req.method === 'GET') {
         let week = [], queued = 0;
@@ -560,7 +560,7 @@ if (bot === 'hit') { /* 頁面信標計數：只寫聚合 (day,kind,key,n)。不
       if (env.supabase) { try { await fetch(process.env.SUPABASE_URL + '/rest/v1/leads', { method: 'POST', headers: { apikey: process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY, authorization: 'Bearer ' + (process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY), 'content-type': 'application/json', prefer: 'return=minimal' }, body: JSON.stringify({ kind: 'omo', ...lead, message: b.note || '', funnel_score: s, funnel_tier: segOf(s), at: row.at }) }); } catch {} }
       return res.status(200).json({ ok: true, bot: 'omo-v1', accepted: true, lead_id: row.id, score: s, ...playbook(s, lead.source) });
     }
-    if (bot === 'beat') { /* 兵團總指揮心跳：外部時鐘每小時敲一次，一次调用喚醒全生態機器人（BEAT_SECRET／OPS_SECRET／CRON_SECRET 擇一驗證，不跨站攜帶任何站點密鑰） */
+    if (bot === 'beat') { /* 兵團總指揮心跳：外部時鐘每小時敲一次，一次調用喚醒全生態機器人（BEAT_SECRET／OPS_SECRET／CRON_SECRET 擇一驗證，不跨站攜帶任何站點密鑰） */
       const t0 = Date.now();
       const sec = process.env.BEAT_SECRET || process.env.OPS_SECRET || process.env.CRON_SECRET || '';
       const given = (u.searchParams.get('secret') || u.searchParams.get('k') || String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '')).trim();
