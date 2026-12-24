@@ -403,7 +403,10 @@ module.exports = async function handler(req, res) {
       supabase: env('SUPABASE_URL') && env('SUPABASE_SERVICE_ROLE_KEY'),
       stripe: env('STRIPE_SECRET_KEY'),
       paypal: env('PAYPAL_CLIENT_ID'),
-      smtp: process.env.RESEND_API_KEY || process.env.SMTP_HOST || false
+      /* ZD-TAKEOVER-02 安全修復（2026-12-24）：金鑰明文洩漏（D-04）——
+         原寫法直接回傳 RESEND_API_KEY 字串值，任何訪客可讀取；
+         改為與其他服務一致的布林值（presence 檢查），符合本檔頭「絕不回顯機敏值」規範。 */
+      smtp: env('RESEND_API_KEY') || env('SMTP_HOST')
     },
     routes: ['/','/3d','/kits','/pricing','/reports','/diagnose','/contact','/checkout','/ops','/articles/a01','/api/health?mode=ceo-check']
   });
