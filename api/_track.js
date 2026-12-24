@@ -5,7 +5,25 @@
 */
 'use strict';
 
-const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+/* ZD-TAKEOVER-02 安全修復（2026-12-24）：CC 門禁金鑰由硬編碼改為環境變數 CC_ACCESS_KEY。
+   原因：原 SHA-256 常數已存在於公開 repo，門禁實質失效。
+   規範：未設定 CC_ACCESS_KEY 一律 503 fail-closed；比對改 timing-safe。 */
+const crypto = require('crypto');
+const CC_KEY = String(process.env.CC_ACCESS_KEY || '').trim().toLowerCase();
+function ccGate(req, res) {
+  const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
+  if (!CC_KEY) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).json({ ok: false, error: 'gate_not_configured' });
+    return false;
+  }
+  const a = Buffer.from(given, 'utf8'), b = Buffer.from(CC_KEY, 'utf8');
+  if (!(a.length === b.length && crypto.timingSafeEqual(a, b))) {
+    res.status(401).json({ ok: false, error: 'unauthorized' });
+    return false;
+  }
+  return true;
+}
 const NURL = process.env.NEON_CONNECTION_STRING || process.env.DATABASE_URL || '';
 
 let _sql = null;
@@ -78,8 +96,7 @@ module.exports = async function handler(req, res) {
 
   /* ---------- 讀取彙總（管理端） ---------- */
   if (req.method === 'GET') {
-    const key = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-    if (key !== CC_KEY) return res.status(401).json({ ok: false, error: 'unauthorized' });
+    if (!ccGate(req, res)) return;
 
     const days = Math.min(90, Math.max(1, Number(new URL(req.url, 'http://x').searchParams.get('days')) || 7));
     const sql = neon();

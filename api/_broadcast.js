@@ -12,7 +12,24 @@
 
 const crypto = require('crypto');
 
-const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+/* ZD-TAKEOVER-02 安全修復（2026-12-24）：CC 門禁金鑰由硬編碼改為環境變數 CC_ACCESS_KEY。
+   原因：原 SHA-256 常數已存在於公開 repo，門禁實質失效。
+   規範：未設定 CC_ACCESS_KEY 一律 503 fail-closed；比對改 timing-safe。 */
+const CC_KEY = String(process.env.CC_ACCESS_KEY || '').trim().toLowerCase();
+function ccGate(req, res) {
+  const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
+  if (!CC_KEY) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).json({ error: 'gate_not_configured' });
+    return false;
+  }
+  const a = Buffer.from(given, 'utf8'), b = Buffer.from(CC_KEY, 'utf8');
+  if (!(a.length === b.length && crypto.timingSafeEqual(a, b))) {
+    res.status(401).json({ error: 'unauthorized', hint: 'X-CC-Key required' });
+    return false;
+  }
+  return true;
+}
 
 const SITES = [
   { id: 'decoration', host: 'decoration.xingdeng.tw', name: '光曜星閣・木作統包' },
@@ -63,8 +80,8 @@ module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
 
-  const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-  if (given !== CC_KEY) return res.status(401).json({ error: 'unauthorized' });
+  // 門禁（ZD-TAKEOVER-02：env 化＋fail-closed＋timing-safe）
+  if (!ccGate(req, res)) return;
   if (!rateLimit(req, res, 10)) return res.status(429).json({ error: 'rate_limited', message: '廣播過於頻繁，請稍候一分鐘。' });
 
   let body = {};

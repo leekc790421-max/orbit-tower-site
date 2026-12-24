@@ -22,12 +22,18 @@
 'use strict';
 
 const CORE = require('./_snt-core.js');
+const crypto = require('crypto');
 
-const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866'; // SHA-256(700045Kc)
+/* ZD-TAKEOVER-02 安全修復（2026-12-24）：CC 門禁金鑰由硬編碼改為環境變數 CC_ACCESS_KEY
+   （原常數連同明文密碼註解已隨公開 repo 外洩）。未設定時一律視為非管理端（fail-closed）。 */
+const CC_KEY = String(process.env.CC_ACCESS_KEY || '').trim().toLowerCase();
 
 function isAdmin(req) {
+  if (!CC_KEY) return false;
   const k = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-  return !!k && k === CC_KEY;
+  if (!k) return false;
+  const a = Buffer.from(k, 'utf8'), b = Buffer.from(CC_KEY, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function readBody(req) {

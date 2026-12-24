@@ -1,6 +1,7 @@
 /* /api/health — 運維健康檢查 + CEO 每日巡站
    預設:基本健康檢查（presence布林值,絕不回顯機敏值）
    ?mode=ceo-check:執行長每日巡站（四站狀態/AI在線/紅線/昨日數字）*/
+const crypto = require('crypto');
 const SITES = [
   { id: 'xingdeng', url: 'https://xingdeng.tw', name: '品牌主站', role: '講品牌信任' },
   { id: 'tower', url: 'https://tower.xingdeng.tw', name: 'B2B 銷售站', role: '懶人包 $3K-$13.9K' },
@@ -211,8 +212,9 @@ module.exports = async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Headers', 'content-type');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     if (req.method === 'OPTIONS') return res.status(204).end();
-    // 門禁：前端以 SHA-256(密碼) 作為通行鍵；未帶或不符一律 401，不外洩任何營運數據。
-    const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+    // 門禁（ZD-TAKEOVER-02 安全修復 2026-12-24）：金鑰由硬編碼改為環境變數 CC_ACCESS_KEY
+    // （原 SHA-256 常數已隨公開 repo 外洩）。未設定一律 503 fail-closed；比對改 timing-safe。
+    const CC_KEY = String(process.env.CC_ACCESS_KEY || '').trim().toLowerCase();
     const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
 
     // 濫用防護：每 IP 每分鐘上限（暖實例記憶體計數，冷啟動歸零；僅為第一層減壓）
@@ -234,7 +236,12 @@ module.exports = async function handler(req, res) {
       return res.status(429).json({ schema: 'snt-cc-v1', error: 'rate_limited' });
     }
 
-    if (given !== CC_KEY) {
+    if (!CC_KEY) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(503).json({ schema: 'snt-cc-v1', error: 'gate_not_configured' });
+    }
+    const _a = Buffer.from(given, 'utf8'), _b = Buffer.from(CC_KEY, 'utf8');
+    if (!(_a.length === _b.length && crypto.timingSafeEqual(_a, _b))) {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(401).json({ schema: 'snt-cc-v1', error: 'unauthorized', hint: 'X-CC-Key required' });
     }
@@ -271,9 +278,11 @@ module.exports = async function handler(req, res) {
     try {
       const CORE = require('./_snt-core.js');
       const inf = CORE.clampInflation(req.query.inflation);
-      const CC_KEY = 'c0430001866f79d9fcdfdbbd8b75bed967ffe86007b78603648db586cf0d4866';
+      // ZD-TAKEOVER-02 安全修復：金鑰改為環境變數 CC_ACCESS_KEY，未設定一律視為非管理端。
+      const CC_KEY = String(process.env.CC_ACCESS_KEY || '').trim().toLowerCase();
       const given = String(req.headers['x-cc-key'] || '').trim().toLowerCase();
-      const isAdmin = !!given && given === CC_KEY;
+      const _a2 = Buffer.from(given, 'utf8'), _b2 = Buffer.from(CC_KEY, 'utf8');
+      const isAdmin = !!CC_KEY && _a2.length === _b2.length && crypto.timingSafeEqual(_a2, _b2);
 
       const out = {
         ok: true,
