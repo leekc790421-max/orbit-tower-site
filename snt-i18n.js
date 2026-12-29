@@ -7,6 +7,7 @@
    ・不載入任何第三方資源，符合各站 CSP 'self' 白名單。 */
 (function () {
   'use strict';
+  if (window.__sntI18n) return; window.__sntI18n = true;
   var CFG = window.SNT_I18N_CONFIG || {};
   var DICT = window.SNT_I18N_DICT || {};
   var LANGS = ['zh-Hant', 'zh-Hans', 'en', 'ja'];
@@ -233,7 +234,12 @@
     slots = slots.concat(['[data-snt-lang]', 'nav .nav__links', 'nav .nav__in', 'header nav .nav-links', 'nav.nav-links', 'nav.nav__links', 'nav.topnav', 'header > nav', 'nav[aria-label] ul:last-child', 'footer .foot > div:last-child']);
     for (var i = 0; i < slots.length; i++) {
       var h = document.querySelector(slots[i]);
-      if (h && h.offsetWidth > 0) { ensureStyle(); h.appendChild(buildGroup(false)); return; }
+      if (h && h.offsetWidth > 0) {
+        ensureStyle(); var g = buildGroup(false); h.appendChild(g);
+        var r = g.getBoundingClientRect();
+        if (r.right <= (window.innerWidth || 9999) + 1 && r.width > 0) return;
+        h.removeChild(g); // 版位爆版（超出視窗）→ 改浮動
+      }
     }
     ensureStyle();
     var fl = buildGroup(true);
@@ -312,5 +318,6 @@
   };
   /* 舊版 tower Sntl10n 相容殼 */
   window.Sntl10n = { apply: function () { apply(); }, mount: mount, dict: DICT, nav: navTo, get lang() { return L === 'zh-Hant' ? 'zh' : L; } };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  function when() { if (CFG.defer) { if (document.readyState === 'complete') setTimeout(boot, 150); else window.addEventListener('load', function () { setTimeout(boot, 150); }); } else boot(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', when); else when();
 })();
