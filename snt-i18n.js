@@ -210,7 +210,10 @@
       '.snt-lang-switch:focus-within{box-shadow:0 0 0 3px rgba(212,175,55,.35)}' +
       '.snt-lang-switch--float{position:fixed;right:16px;bottom:16px;z-index:2147483000;box-shadow:0 8px 24px rgba(0,0,0,.35)}' +
       '.snt-lang-note{position:fixed;right:16px;bottom:52px;z-index:2147482999;max-width:260px;padding:6px 10px;border-radius:8px;background:rgba(11,18,32,.92);color:#e2e8f0;font:12px/1.5 -apple-system,"Noto Sans TC",sans-serif}' +
-      '@media (max-width:640px){.snt-lang-switch--float{right:10px;bottom:10px}.snt-lang-switch button{padding:6px 8px;font-size:11px}.snt-lang-note{right:10px;bottom:46px;max-width:220px}}';
+      '@media (max-width:640px){.snt-lang-switch--float{right:10px;bottom:10px}.snt-lang-switch button{padding:6px 8px;font-size:11px}.snt-lang-note{right:10px;bottom:46px;max-width:220px}}' +
+      '.snt-lang-switch--left{right:auto;left:16px}.snt-lang-switch--top{bottom:auto;top:64px}' +
+'.snt-lang-switch--left~.snt-lang-note{right:auto;left:16px}' +
+'@media (max-width:640px){.snt-lang-switch--left{left:10px}.snt-lang-switch--left~.snt-lang-note{left:10px}}';
     document.head.appendChild(st);
   }
   function buildGroup(float) {
