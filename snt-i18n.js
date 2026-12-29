@@ -210,8 +210,6 @@
       '.snt-lang-switch:focus-within{box-shadow:0 0 0 3px rgba(212,175,55,.35)}' +
       '.snt-lang-switch--float{position:fixed;right:16px;bottom:16px;z-index:2147483000;box-shadow:0 8px 24px rgba(0,0,0,.35)}' +
       '.snt-lang-note{position:fixed;right:16px;bottom:52px;z-index:2147482999;max-width:260px;padding:6px 10px;border-radius:8px;background:rgba(11,18,32,.92);color:#e2e8f0;font:12px/1.5 -apple-system,"Noto Sans TC",sans-serif}' +
-      '.snt-lang-switch--left{right:auto;left:16px}.snt-lang-switch--top{bottom:auto;top:64px}' +
-      '.snt-lang-switch--left~.snt-lang-note,.snt-lang-note--left{right:auto;left:16px}' +
       '@media (max-width:640px){.snt-lang-switch--float{right:10px;bottom:10px}.snt-lang-switch button{padding:6px 8px;font-size:11px}.snt-lang-note{right:10px;bottom:46px;max-width:220px}}';
     document.head.appendChild(st);
   }
@@ -245,9 +243,11 @@
     var fl = buildGroup(true);
     if (CFG.floatPos === 'left') fl.classList.add('snt-lang-switch--left');
     if (CFG.floatPos === 'top') fl.classList.add('snt-lang-switch--top');
+    if (Number(CFG.floatBottom) > 0) fl.style.bottom = Number(CFG.floatBottom) + 'px';
     document.body.appendChild(fl);
     if ((L === 'en' || L === 'ja') && !document.querySelector('.snt-lang-note')) {
       var note = document.createElement('div'); note.className = 'snt-lang-note';
+      if (Number(CFG.floatBottom) > 0) note.style.bottom = (Number(CFG.floatBottom) + 40) + 'px';
       note.textContent = L === 'ja' ? '表示価格は米ドル建て（錨定レート US$1＝NT$' + USD_TWD + '）。参考として台湾ドル表示を併記。' : 'Prices shown in USD at the anchored rate US$1 = NT$' + USD_TWD + ', with TWD reference in parentheses.';
       document.body.appendChild(note);
     }
