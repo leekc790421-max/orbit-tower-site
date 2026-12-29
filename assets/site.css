@@ -253,3 +253,16 @@ tr:hover td{background:var(--section)}
     white-space:nowrap;
   }
 }
+
+/* ── ZD-V4 補充令（2026-12-29）：響應式合規修復 ──
+   1) 平板 961–1180px：nav 加上換行，消除語言切換器入列後的水平溢出
+   2) ≤520px：右下角懸浮疊層治理——AI 戰略長 fab 上移讓位給語言切換器/匯率提示，
+      對話面板隨之上移；大型 CTA 預留右下角空間（不得遮蔽提交/付款按鈕） */
+@media (min-width:961px) and (max-width:1180px){
+  .nav__links{flex-wrap:wrap !important;row-gap:6px}
+}
+@media (max-width:520px){
+  .snt-fab{bottom:128px !important}
+  .snt-p{bottom:200px !important}
+  a.btn--lg{max-width:calc(100vw - 84px)}
+}
