@@ -231,7 +231,7 @@
   function mount() {
     if (document.querySelector('.snt-lang-switch')) return;
     var slots = CFG.slot ? [CFG.slot] : [];
-    slots = slots.concat(['[data-snt-lang]', 'nav .nav__links', 'nav .nav__in', 'header nav .nav-links', 'nav.nav-links', 'nav.nav__links', 'nav.topnav', 'header > nav', 'nav[aria-label] ul:last-child', 'footer .foot > div:last-child']);
+    if (CFG.slot === '__none__') slots = ['[data-snt-lang]']; else slots = slots.concat(['[data-snt-lang]', 'nav .nav__links', 'nav .nav__in', 'header nav .nav-links', 'nav.nav-links', 'nav.nav__links', 'nav.topnav', 'header > nav', 'nav[aria-label] ul:last-child', 'footer .foot > div:last-child']);
     for (var i = 0; i < slots.length; i++) {
       var h = document.querySelector(slots[i]);
       if (h && h.offsetWidth > 0) {
